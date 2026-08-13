@@ -31,7 +31,8 @@ class WebViewScreen extends StatefulWidget {
 }
 
 class _WebViewScreenState extends State<WebViewScreen> {
-  static const _homeUrl = 'http://192.168.18.122:3002';
+  // URL aplikasi. Di-build dengan: flutter build apk --dart-define=API_URL=https://...
+  static const String _homeUrl = String.fromEnvironment('API_URL', defaultValue: 'http://192.168.18.122:3002');
   late final WebViewController _controller;
   double _progress = 0;
   bool _isLoading = true;
@@ -103,11 +104,14 @@ class _WebViewScreenState extends State<WebViewScreen> {
             children: [
               WebViewWidget(controller: _controller),
               if (_isLoading)
-                Container(
-                  color: Colors.white,
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
+                Positioned.fill(
+                  child: Container(
+                    color: Colors.white,
+                    alignment: Alignment.center,
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
                       const Image(
                         image: AssetImage('assets/icon.png'),
                         width: 120,
@@ -133,6 +137,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
                       ),
                     ],
                   ),
+                ),
                 ),
             ],
           ),
