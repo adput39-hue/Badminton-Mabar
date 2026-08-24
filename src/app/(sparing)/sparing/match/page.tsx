@@ -315,7 +315,7 @@ export default function SparingMatchPage() {
     return "";
   };
 
-  const formatLabels: Record<string, string> = { "1x30": "1-30", "1x42": "1-42", "2x21": "2-21" };
+  const formatLabels: Record<string, string> = { "1x30": "1-30", "1x42": "1-42", "2x21": "2-21", "2x15": "2-15", "2-15": "2-15" };
   const scheduleMode = isTournamentMode
     ? (formatLabels[selectedTournament?.gameFormat || "1x30"] || "1-30")
     : isMabarMode
@@ -439,7 +439,7 @@ export default function SparingMatchPage() {
     if (!activeMatch) return;
     const s1 = activeMatch.scoreTeam1 || 0;
     const s2 = activeMatch.scoreTeam2 || 0;
-    const isTwoGame = modeLabel.startsWith("2-21");
+    const isTwoGame = modeLabel.startsWith("2-");
 
     if (isTwoGame) {
       const g2s1 = activeMatch.scoreTeam1Game2 || 0;
@@ -478,7 +478,7 @@ export default function SparingMatchPage() {
     if (!activeMatch) return;
     const s1 = activeMatch.scoreTeam1 || 0;
     const s2 = activeMatch.scoreTeam2 || 0;
-    const isTwoGame = modeLabel.startsWith("2-21");
+    const isTwoGame = modeLabel.startsWith("2-");
 
     if (isTwoGame) {
       const g2s1 = activeMatch.scoreTeam1Game2 || 0;
@@ -544,7 +544,7 @@ export default function SparingMatchPage() {
     const draw = drawArg ?? finishAsDraw;
     const s1 = activeMatch.scoreTeam1 || 0;
     const s2 = activeMatch.scoreTeam2 || 0;
-    const isTwoGame = modeLabel.startsWith("2-21");
+    const isTwoGame = modeLabel.startsWith("2-");
     let winner: number | null = null;
     if (isTwoGame) {
       const g2s1 = activeMatch.scoreTeam1Game2 || 0;
@@ -597,10 +597,11 @@ export default function SparingMatchPage() {
   }
 
   function isGameWon(s1: number, s2: number): boolean {
-    const target = modeLabel === "1-42" ? 42 : modeLabel === "1-30" ? 30 : 21;
+    const target = modeLabel === "1-42" ? 42 : modeLabel === "1-30" ? 30 : modeLabel === "2-15" ? 15 : 21;
     if (s1 >= target && s1 - s2 >= 2) return true;
     if (s2 >= target && s2 - s1 >= 2) return true;
-    if (s1 >= 30 || s2 >= 30) return true;
+    const cap = target === 15 ? 17 : 30;
+    if (s1 >= cap || s2 >= cap) return true;
     return false;
   }
 
@@ -646,8 +647,8 @@ export default function SparingMatchPage() {
   // --- VIEW 2: Layar Skor Aktif ---
   if (activeMatch) {
     if (loadingMatch) return <LoadingSpinner />;
-    const isTwoGame = modeLabel.startsWith("2-21");
-    const maxScore = modeLabel === "1-42" ? 42 : 30;
+    const isTwoGame = modeLabel.startsWith("2-");
+    const maxScore = modeLabel === "1-42" ? 42 : modeLabel.startsWith("2-15") ? 15 : 30;
     const s1 = activeMatch.scoreTeam1 || 0;
     const s2 = activeMatch.scoreTeam2 || 0;
     const g2s1 = activeMatch.scoreTeam1Game2 || 0;
@@ -657,7 +658,7 @@ export default function SparingMatchPage() {
     const isEditing = activeMatch.status === "completed";
     const dispS1 = isTwoGame ? (curGame === 1 ? s1 : curGame === 2 ? g2s1 : g3s1) : s1;
     const dispS2 = isTwoGame ? (curGame === 1 ? s2 : curGame === 2 ? g2s2 : g3s2) : s2;
-    const scoreTarget = isTwoGame ? 21 : maxScore;
+    const scoreTarget = isTwoGame ? (modeLabel.startsWith("2-15") ? 15 : 21) : maxScore;
     const g1Won = isGameWon(s1, s2);
     const g2Won = isGameWon(g2s1, g2s2);
     const g3Won = isGameWon(g3s1, g3s2);
@@ -1050,7 +1051,7 @@ export default function SparingMatchPage() {
               </p>
               <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-white/70">
                 <span className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-0.5 font-medium backdrop-blur-sm">
-                  {modeLabel.includes("2-21") ? "2 Game 21" : modeLabel.includes("42") ? "1 Game 42" : "1 Game 30"}
+                  {modeLabel.startsWith("2-15") ? "2 Game 15" : modeLabel.startsWith("2-") ? "2 Game 21" : modeLabel.includes("42") ? "1 Game 42" : "1 Game 30"}
                 </span>
                 {isTournamentMode ? (
                   <span className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-0.5 font-medium backdrop-blur-sm">League</span>

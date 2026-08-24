@@ -222,7 +222,7 @@ export default function ScoreboardPage() {
 
   function modeLabel(notes: string) {
     const mode = scheduleGameMode || notes || "1-30";
-    if (mode.startsWith("2-21")) return "2 Game 21";
+    if (mode.startsWith("2-")) return `2 Game ${mode.split("-")[1]}`;
     if (mode.startsWith("1-42")) return "1 Game 42";
     return "1 Game 30";
   }
@@ -287,14 +287,15 @@ export default function ScoreboardPage() {
 
   function raceTo(notes: string) {
     const mode = scheduleGameMode || notes || "1-30";
-    if (mode.startsWith("1-30")) return "30";
     if (mode.startsWith("1-42")) return "42";
-    return "21";
+    if (mode.startsWith("1-30")) return "30";
+    const pts = mode.split("-")[1];
+    return pts || "21";
   }
 
   function gameLabel(notes: string) {
     const mode = scheduleGameMode || notes || "1-30";
-    if (mode.startsWith("2-21")) return "Game Ini";
+    if (mode.startsWith("2-")) return "Game Ini";
     const r = raceTo(notes);
     return `Race to ${r} Poin`;
   }
@@ -303,7 +304,7 @@ export default function ScoreboardPage() {
   const [copied, setCopied] = useState(false);
 
   const currentGameMode: string = scheduleGameMode || getMatchFormat(currentMatch) || "1-30";
-  const isTwoGame: boolean = currentGameMode.startsWith("2-21");
+  const isTwoGame: boolean = currentGameMode.startsWith("2-");
 
   function handleShare() {
     const fromStorage = JSON.parse(localStorage.getItem("user") || "{}").pbId || "";
@@ -552,7 +553,7 @@ export default function ScoreboardPage() {
                   if (s2 > s1) return 2;
                   return null;
                 })() : null;
-                const isMultiGame = currentGameMode.startsWith("2-21");
+                const isMultiGame = currentGameMode.startsWith("2-");
                 const hasG3 = isMultiGame && ((currentMatch.scoreTeam1Game3 || 0) > 0 || (currentMatch.scoreTeam2Game3 || 0) > 0);
                 const cols = isMultiGame ? (hasG3 ? 4 : 3) : 2;
                 const scoreBoxBase = "inline-flex items-center justify-center rounded-xl border-[3px] font-bold ";
@@ -622,7 +623,7 @@ export default function ScoreboardPage() {
                           <div className="flex items-center justify-center gap-1 rounded bg-gray-50 px-0.5 py-0 sm:gap-1 sm:px-1">
                             <span className="flex items-center gap-0.5 text-[8px] text-gray-600 sm:text-[9px] md:text-[10px] lg:text-[11px]"><Trophy className="h-2 w-2 text-amber-500 lg:h-2.5 lg:w-2.5" /> Round {currentMatch.round}</span>
                             <span className="h-2 w-px bg-gray-300" />
-                            <span className="text-[8px] text-gray-600 sm:text-[9px] md:text-[10px] lg:text-[11px]">Race to {currentGameMode.startsWith("1-42") ? "42" : currentGameMode.startsWith("2-21") ? "21" : "30"}</span>
+                            <span className="text-[8px] text-gray-600 sm:text-[9px] md:text-[10px] lg:text-[11px]">Race to {currentGameMode.startsWith("1-42") ? "42" : currentGameMode.startsWith("2-15") ? "15" : currentGameMode.startsWith("2-") ? "21" : "30"}</span>
                           </div>
                         </div>
                       </div>

@@ -118,7 +118,7 @@ export default function SparingPage() {
     }
   }, [schedulesLoaded, membersLoaded, matchesLoaded, attendancesLoaded, firstDataLoaded]);
 
-  const modeLabel: Record<string, string> = { "1-30": "1 Game 30 Poin", "1-42": "1 Game 42 Poin", "2-21": "2 Game 21 Poin" };
+  const modeLabel: Record<string, string> = { "1-30": "1 Game 30 Poin", "1-42": "1 Game 42 Poin", "2-21": "2 Game 21 Poin", "2-15": "2 Game 15 Poin" };
 
   const sparings = useMemo(() =>
     schedules.filter((s) => s.sparingOpponent).sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()),
@@ -505,6 +505,7 @@ export default function SparingPage() {
                 <option value="1-30">1 Game 30 Poin</option>
                 <option value="1-42">1 Game 42 Poin</option>
                 <option value="2-21">2 Game 21 Poin</option>
+                <option value="2-15">2 Game 15 Poin</option>
               </select>
             </div>
             <div className="flex items-center gap-2">
@@ -751,6 +752,7 @@ export default function SparingPage() {
                             <option value="1-30">1 Game 30</option>
                             <option value="1-42">1 Game 42</option>
                             <option value="2-21">2 Game 21</option>
+                            <option value="2-15">2 Game 15</option>
                           </select>
                           <button onClick={() => saveEditMatch(m.id)} disabled={!editMatchOur1 || !editMatchOur2 || !editMatchOpp1 || !editMatchOpp2}
                             className="rounded bg-[var(--color-primary)] px-3 py-1 text-xs font-semibold text-white disabled:opacity-50">Simpan</button>

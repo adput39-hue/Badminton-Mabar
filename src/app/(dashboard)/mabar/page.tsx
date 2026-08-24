@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useApi } from "@/lib/api-store";
 import type { ApiMatch, ApiSchedule, ApiMember, ApiAttendance, ApiMatchHistory } from "@/lib/api-types";
 import { useToast } from "@/components/toast";
@@ -20,11 +20,11 @@ const courtColors = [
 ];
 
 export default function MabarPage() {
-  const { items: schedules, update: updateSchedule, loaded: schedulesLoaded } = useApi<ApiSchedule>("schedules");
-  const { items: members, loaded: membersLoaded } = useApi<ApiMember>("members");
-  const { items: attendances, update: updateAtt, add: addAtt, remove: removeAtt, batch: batchAtt, loaded: attendancesLoaded } = useApi<ApiAttendance>("attendances", "", 60000);
-  const { items: matches, add: addMatch, update: updateMatch, remove: removeMatch, loaded: matchesLoaded } = useApi<ApiMatch>("matches");
-  const { items: history, add: addHistory, loaded: historyLoaded } = useApi<ApiMatchHistory>("match-history");
+  const { items: schedules, update: updateSchedule, loaded: schedulesLoaded, refresh: refreshSchedules } = useApi<ApiSchedule>("schedules");
+  const { items: members, loaded: membersLoaded, refresh: refreshMembers } = useApi<ApiMember>("members");
+  const { items: attendances, update: updateAtt, add: addAtt, remove: removeAtt, batch: batchAtt, loaded: attendancesLoaded, refresh: refreshAttendances } = useApi<ApiAttendance>("attendances", "", 60000);
+  const { items: matches, add: addMatch, update: updateMatch, remove: removeMatch, loaded: matchesLoaded, refresh: refreshMatches } = useApi<ApiMatch>("matches");
+  const { items: history, add: addHistory, loaded: historyLoaded, refresh: refreshHistory } = useApi<ApiMatchHistory>("match-history");
 
   const today = todayDateOnly();
   const todaySchedules = schedules.filter((s) => toDateOnly(s.date) === today && s.status !== "cancelled");
@@ -33,8 +33,8 @@ export default function MabarPage() {
   const noSchedule = todaySchedules.length === 0;
 
   const atts = useMemo(() => attendances.filter((a) => a.scheduleId === selId), [attendances, selId]);
-  const hadirIds = useMemo(() => atts.filter((a) => a.status === "hadir").map((a) => a.memberId), [atts]);
-  const invitedIds = useMemo(() => atts.map((a) => a.memberId), [atts]);
+  const hadirIds = useMemo(() => Array.from(new Set(atts.filter((a) => a.status === "hadir").map((a) => a.memberId))), [atts]);
+  const invitedIds = useMemo(() => Array.from(new Set(atts.map((a) => a.memberId))), [atts]);
 
   const courts = useMemo(() => {
     if (!schedule?.courts) return [];
@@ -73,6 +73,16 @@ export default function MabarPage() {
   const [scoringFinishAsDraw, setScoringFinishAsDraw] = useState(false);
   const [scoringConfirmGame3, setScoringConfirmGame3] = useState(false);
   const { toast } = useToast();
+
+  const [refreshing, setRefreshing] = useState(false);
+  const refreshAll = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      await Promise.all([refreshSchedules(), refreshMembers(), refreshAttendances(), refreshMatches(), refreshHistory()]);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [refreshSchedules, refreshMembers, refreshAttendances, refreshMatches, refreshHistory]);
 
   function getGameMode(): string {
     if (!schedule?.notes) return "";
@@ -125,7 +135,9 @@ export default function MabarPage() {
   }
 
   async function addPeserta(memberId: string) {
-    if (!invitedIds.includes(memberId)) await addAtt({ scheduleId: selId, memberId, status: "undangan" });
+    const existing = atts.find((a) => a.memberId === memberId);
+    if (!existing) await addAtt({ scheduleId: selId, memberId, status: "undangan" });
+    else if (existing.status === "tidak_jadi") await updateAtt(existing.id, { status: "undangan" });
     setShowSearch(false); setSearchQ("");
   }
 
@@ -189,12 +201,12 @@ export default function MabarPage() {
   }
 
   function scoringModeLabel(m: ApiMatch): string {
-    const ml: Record<string, string> = { "1-30": "1-30", "1-42": "1-42", "2-21": "2-21" };
+    const ml: Record<string, string> = { "1-30": "1-30", "1-42": "1-42", "2-21": "2-21", "2-15": "2-15" };
     if (m.notes && ml[m.notes]) return m.notes;
     return m.totalGames === 2 ? "2-21" : "1-30";
   }
   function scoringIsTwoGame(m: ApiMatch): boolean {
-    return scoringModeLabel(m).startsWith("2-21");
+    return scoringModeLabel(m).startsWith("2-");
   }
   function scoringSaveToSupabase(id: string, data: Record<string, unknown>) {
     const pbId = JSON.parse(localStorage.getItem("user") || "{}").pbId || "";
@@ -283,10 +295,12 @@ export default function MabarPage() {
   }, [scoringMatch?.id, scoringMatch?.totalGames]);
 
   function scoringIsGameWon(s1: number, s2: number, m: ApiMatch): boolean {
-    const target = scoringModeLabel(m) === "1-42" ? 42 : scoringModeLabel(m) === "1-30" ? 30 : 21;
+    const lbl = scoringModeLabel(m);
+    const target = lbl === "1-42" ? 42 : lbl === "1-30" ? 30 : lbl === "2-15" ? 15 : 21;
     if (s1 >= target && s1 - s2 >= 2) return true;
     if (s2 >= target && s2 - s1 >= 2) return true;
-    if (s1 >= 30 || s2 >= 30) return true;
+    const cap = target === 15 ? 17 : 30;
+    if (s1 >= cap || s2 >= cap) return true;
     return false;
   }
   function scoringAddScore(team: 1 | 2) {
@@ -420,14 +434,14 @@ export default function MabarPage() {
     const m = scoringMatch;
     const isTwoGame = scoringIsTwoGame(m);
     const modeLbl = scoringModeLabel(m);
-    const maxScore = modeLbl === "1-42" ? 42 : 30;
+    const maxScore = modeLbl === "1-42" ? 42 : modeLbl.startsWith("2-15") ? 15 : 30;
     const s1 = m.scoreTeam1 || 0, s2 = m.scoreTeam2 || 0;
     const g2s1 = m.scoreTeam1Game2 || 0, g2s2 = m.scoreTeam2Game2 || 0;
     const g3s1 = m.scoreTeam1Game3 || 0, g3s2 = m.scoreTeam2Game3 || 0;
     const isEditing = m.status === "completed";
     const dispS1 = isTwoGame ? (scoringCurGame === 1 ? s1 : scoringCurGame === 2 ? g2s1 : g3s1) : s1;
     const dispS2 = isTwoGame ? (scoringCurGame === 1 ? s2 : scoringCurGame === 2 ? g2s2 : g3s2) : s2;
-    const scoreTarget = isTwoGame ? 21 : maxScore;
+    const scoreTarget = isTwoGame ? (modeLbl.startsWith("2-15") ? 15 : 21) : maxScore;
     const g1Won = scoringIsGameWon(s1, s2, m);
     const g2Won = scoringIsGameWon(g2s1, g2s2, m);
     const g1Winner = s1 > s2 ? 1 : s2 > s1 ? 2 : null;
@@ -589,9 +603,15 @@ export default function MabarPage() {
         <div className="absolute top-1/3 right-10 h-32 w-32 rounded-full bg-[var(--color-primary)]/3 blur-2xl" />
       </div>
       <div className="relative mx-auto max-w-6xl">
-      <div className="mb-6">
-        <h1 className="text-2xl font-bold text-gray-900">🏸 Mabar</h1>
-        <p className="mt-0.5 text-sm text-gray-500">{schedule ? `${schedule.title} — ${schedule.location || ""} ${schedule.startTime ? schedule.startTime.slice(0,5) : ""}` : "Tidak ada jadwal hari ini"}</p>
+      <div className="mb-6 flex items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-gray-900">🏸 Mabar</h1>
+          <p className="mt-0.5 text-sm text-gray-500">{schedule ? `${schedule.title} — ${schedule.location || ""} ${schedule.startTime ? schedule.startTime.slice(0,5) : ""}` : "Tidak ada jadwal hari ini"}</p>
+        </div>
+        <button onClick={refreshAll} disabled={refreshing} className="flex shrink-0 items-center gap-1.5 rounded-xl border border-gray-200 bg-white px-3 py-2 text-sm font-medium text-gray-600 shadow-sm hover:bg-gray-50 disabled:opacity-60">
+          <Loader2 className={refreshing ? "h-4 w-4 animate-spin" : "h-4 w-4"} />
+          {refreshing ? "Memuat..." : "Refresh"}
+        </button>
       </div>
 
       {noSchedule ? (
@@ -637,6 +657,7 @@ export default function MabarPage() {
                 <option value="1-30">1G 30</option>
                 <option value="1-42">1G 42</option>
                 <option value="2-21">2G 21</option>
+                <option value="2-15">2G 15</option>
               </select>
             </div>
 
@@ -710,7 +731,7 @@ export default function MabarPage() {
                           <span className="font-medium text-gray-900">{getName(m.team1Player1Id)} + {getName(m.team1Player2Id)}</span>
                           <span className="mx-2 text-gray-300">vs</span>
                           <span className="font-medium text-gray-900">{getName(m.team2Player1Id)} + {getName(m.team2Player2Id)}</span>
-                          <span className="ml-2 text-xs text-gray-400">R{m.round} · {(m.notes && ["1-30","1-42","2-21"].includes(m.notes)) ? m.notes : `${m.totalGames}G`}</span>
+                           <span className="ml-2 text-xs text-gray-400">R{m.round} · {(m.notes && ["1-30","1-42","2-21","2-15"].includes(m.notes)) ? m.notes : `${m.totalGames}G`}</span>
                         </div>
                         <div className="flex items-center gap-2">
                           {assignCourtFor === m.id ? (
@@ -848,7 +869,7 @@ function MatchCard({ match, getName, isActive, onOpenScore, onDelete, onFinish, 
 }) {
   const team1Won = match.winnerTeam === 1; const team2Won = match.winnerTeam === 2;
   const isTwoGames = match.totalGames === 2;
-  const modeLabel: Record<string, string> = { "1-30": "1G 30", "1-42": "1G 42", "2-21": "2G 21" };
+  const modeLabel: Record<string, string> = { "1-30": "1G 30", "1-42": "1G 42", "2-21": "2G 21", "2-15": "2G 15" };
   const gameMode = match.notes && modeLabel[match.notes] ? match.notes : (isTwoGames ? "2-21" : "1-30");
   const hasG3 = (match.scoreTeam1Game3 || 0) > 0 || (match.scoreTeam2Game3 || 0) > 0;
 
@@ -927,12 +948,24 @@ function AttendanceModal({ members, attendances: atts, selId, batchAtt, onClose 
   const hadirCount = selected.size;
   const totalCount = atts.length;
 
+  const uniqueAtts = useMemo(() => {
+    const map = new Map<string, ApiAttendance>();
+    for (const a of atts) {
+      const prev = map.get(a.memberId);
+      if (!prev) map.set(a.memberId, a);
+      else {
+        const rank = (s: string) => (s === "hadir" ? 2 : s === "undangan" ? 1 : 0);
+        if (rank(a.status) > rank(prev.status)) map.set(a.memberId, a);
+      }
+    }
+    return Array.from(map.values());
+  }, [atts]);
   const filtered = searchAbsen
-    ? atts.filter((a) => {
+    ? uniqueAtts.filter((a) => {
         const m = members.find((x) => x.id === a.memberId);
         return m?.name.toLowerCase().includes(searchAbsen.toLowerCase());
       })
-    : atts;
+    : uniqueAtts;
 
   function toggle(memberId: string) {
     touchedRef.current.add(memberId);
@@ -1191,7 +1224,7 @@ function CreateMatchForm({ hadir, pairMode, onPairMode, classes, editMatch, game
           </div>
 
           <div className="flex items-center justify-between">
-            <span className="text-sm text-gray-500">Mode: <span className="font-semibold text-gray-700">{gameMode.startsWith("2") ? "2 Game 21 Poin" : gameMode === "1-42" ? "1 Game 42 Poin" : "1 Game 30 Poin"}</span></span>
+            <span className="text-sm text-gray-500">Mode: <span className="font-semibold text-gray-700">{gameMode.startsWith("2-15") ? "2 Game 15 Poin" : gameMode.startsWith("2") ? "2 Game 21 Poin" : gameMode === "1-42" ? "1 Game 42 Poin" : "1 Game 30 Poin"}</span></span>
             <button type="button" onClick={pairByClass} disabled={filteredHadir.length < 4 || !gameMode} className="rounded-xl border border-dashed border-gray-300 px-4 py-2.5 text-sm text-gray-500 hover:border-[var(--color-primary)] hover:text-[var(--color-primary)] disabled:opacity-50 whitespace-nowrap">Pair by Class</button>
           </div>
 
@@ -1242,7 +1275,7 @@ function ReferensiModal({ hadir, takenIds, matchCounts, gameMode, onAdd, onClose
     finally { setAdding(null); }
   }
 
-  const modeLabel = gameMode.startsWith("2") ? "2G 21" : gameMode === "1-42" ? "1G 42" : "1G 30";
+  const modeLabel = gameMode.startsWith("2-15") ? "2G 15" : gameMode.startsWith("2") ? "2G 21" : gameMode === "1-42" ? "1G 42" : "1G 30";
 
   function PlayerLine({ id }: { id: string }) {
     return (

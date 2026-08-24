@@ -286,7 +286,7 @@ export default function HasilAkhirPage() {
                       const courtIdx = hasCourt ? (m.courtNumber as number) - 1 : 0;
                       const color = courtColors[courtIdx % courtColors.length];
                       const mIsCompleted = m.status === "completed";
-                      const isTwoGame = scheduleGameMode.startsWith("2-21") || (m.notes || "").includes("2-21") || m.scoreTeam1Game2 != null || m.scoreTeam2Game2 != null;
+                      const isTwoGame = scheduleGameMode.startsWith("2-") || (m.notes || "").includes("2-") || m.scoreTeam1Game2 != null || m.scoreTeam2Game2 != null;
                       const hasG3 = isTwoGame && ((m.scoreTeam1Game3 || 0) > 0 || (m.scoreTeam2Game3 || 0) > 0);
                       const gameCols = isTwoGame ? (hasG3 ? 3 : 2) : 1;
                       const target = getGameTarget(scheduleGameMode || getNotesText(m.notes));
@@ -366,7 +366,7 @@ export default function HasilAkhirPage() {
 
                   <div className={`overflow-hidden rounded-xl border border-gray-200 bg-white ${capturing ? "block" : "hidden print:block"}`}>
                     {(() => {
-                      const roundTwoGame = rm.some((m) => scheduleGameMode.startsWith("2-21") || (m.notes || "").includes("2-21") || m.scoreTeam1Game2 != null || m.scoreTeam2Game2 != null);
+                      const roundTwoGame = rm.some((m) => scheduleGameMode.startsWith("2-") || (m.notes || "").includes("2-") || m.scoreTeam1Game2 != null || m.scoreTeam2Game2 != null);
                       const roundHasG3 = rm.some((m) => (m.scoreTeam1Game3 || 0) > 0 || (m.scoreTeam2Game3 || 0) > 0);
                       return (
                         <div className="flex items-center gap-2 border-b border-gray-100 bg-gray-50 px-2 py-1 sm:gap-3 sm:px-3">
@@ -393,7 +393,7 @@ export default function HasilAkhirPage() {
                       const courtIdx = hasCourt ? (m.courtNumber as number) - 1 : 0;
                       const color = courtColors[courtIdx % courtColors.length];
                       const mIsCompleted = m.status === "completed";
-                      const isTwoGame = scheduleGameMode.startsWith("2-21") || (m.notes || "").includes("2-21") || m.scoreTeam1Game2 != null || m.scoreTeam2Game2 != null;
+                      const isTwoGame = scheduleGameMode.startsWith("2-") || (m.notes || "").includes("2-") || m.scoreTeam1Game2 != null || m.scoreTeam2Game2 != null;
                       const hasG3 = isTwoGame && ((m.scoreTeam1Game3 || 0) > 0 || (m.scoreTeam2Game3 || 0) > 0);
                       const target = getGameTarget(scheduleGameMode || getNotesText(m.notes));
                       const g1w = getGameWinner(m.scoreTeam1 || 0, m.scoreTeam2 || 0, target);

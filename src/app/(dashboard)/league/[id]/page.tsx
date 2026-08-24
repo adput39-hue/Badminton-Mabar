@@ -296,7 +296,7 @@ export default function LeagueDetailPage() {
 
   const colors = ["#ef4444","#f97316","#eab308","#22c55e","#3b82f6","#8b5cf6","#ec4899","#14b8a6"];
   const internalMembers = members.filter((m) => m.type === "1" || !m.type);
-  const formatLabels: Record<string, string> = { "1x30": "1 × 30", "1x42": "1 × 42", "2x21": "2 × 21" };
+  const formatLabels: Record<string, string> = { "1x30": "1 × 30", "1x42": "1 × 42", "2x21": "2 × 21", "2x15": "2 × 15" };
   const draftFormatLabel = formatLabels[tournament.gameFormat || "1x30"] || "1 × 30";
   const courtList: { name: string }[] = tournament.courts ? JSON.parse(tournament.courts) : [];
 
@@ -643,6 +643,7 @@ export default function LeagueDetailPage() {
                   <option value="1x30">1 × 30</option>
                   <option value="1x42">1 × 42</option>
                   <option value="2x21">2 × 21</option>
+                  <option value="2x15">2 × 15</option>
                 </select>
               </div>
               <div>

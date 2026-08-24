@@ -11,14 +11,8 @@ const ZOOM_MIN = 0.5;
 const ZOOM_MAX = 2.5;
 const ZOOM_STEP = 0.05;
 const DEFAULT_ZOOM = 1;
-const CARD_RATIO = 2 / 3;
 
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
-
-// zoom yang membuat foto pas mengisi kartu (cover) berdasarkan rasio foto
-function coverZoomFor(ratio: number): number {
-  return ratio >= CARD_RATIO ? ratio / CARD_RATIO : CARD_RATIO / ratio;
-}
 
 interface MatchCardModalProps {
   match: ApiMatch;
@@ -37,9 +31,11 @@ function gameModeLabel(notes: string | null): string {
     const obj = JSON.parse(notes);
     if (typeof obj?.text === "string") n = obj.text;
   } catch { /* keep as-is */ }
+  if (n.startsWith("2-15")) return "2 Game 15";
   if (n.startsWith("2-21")) return "2 Game 21";
   if (n.startsWith("1-42")) return "1 Game 42";
   if (n === "1x42") return "1 Game 42";
+  if (n === "2x15") return "2 Game 15";
   if (n === "2x21") return "2 Game 21";
   return "1 Game 30";
 }
@@ -47,6 +43,7 @@ function gameModeLabel(notes: string | null): string {
 export function MatchCardModal({ match, members, title, pbColor, onClose, onSaved, allowUpload = false }: MatchCardModalProps) {
   const cardRef = useRef<HTMLDivElement>(null);
   const [photo, setPhoto] = useState<string | null>(null);
+  const [pbLogo, setPbLogo] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [downloading, setDownloading] = useState(false);
@@ -97,6 +94,32 @@ export function MatchCardModal({ match, members, title, pbColor, onClose, onSave
     return () => { cancelled = true; };
   }, [match.id]);
 
+  useEffect(() => {
+    let cancelled = false;
+    const pbId = JSON.parse(localStorage.getItem("user") || "{}").pbId || "";
+    if (!pbId) return;
+    (async () => {
+      try {
+        const res = await fetch(`/api/pbs?pbId=${encodeURIComponent(pbId)}`);
+        if (!res.ok) return;
+        const list = await res.json();
+        const logoUrl: string | undefined = Array.isArray(list) ? list[0]?.logoUrl : (list as any)?.logoUrl;
+        if (!logoUrl || cancelled) return;
+        const blob = await (await fetch(logoUrl)).blob();
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result as string);
+          reader.onerror = () => reject(reader.error);
+          reader.readAsDataURL(blob);
+        });
+        if (!cancelled) setPbLogo(dataUrl);
+      } catch {
+        // logo tidak tersedia, biarkan kosong
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+
   async function onPickFile(file: File | null) {
     if (!file) return;
     setError("");
@@ -110,12 +133,11 @@ export function MatchCardModal({ match, members, title, pbColor, onClose, onSave
         img.src = data;
       });
       ratioRef.current = r;
-      const az = clamp(Number(coverZoomFor(r).toFixed(2)), ZOOM_MIN, ZOOM_MAX);
-      setAutoZoom(az);
+      setAutoZoom(1);
       touchedRef.current = false;
       setPhoto(data);
       setPan({ x: 0, y: 0 });
-      setZoom(az);
+      setZoom(1);
     } catch (e) {
       setError((e as Error).message || "Gagal memproses foto");
     } finally {
@@ -127,9 +149,8 @@ export function MatchCardModal({ match, members, title, pbColor, onClose, onSave
     const img = e.currentTarget;
     const r = img.naturalWidth && img.naturalHeight ? img.naturalWidth / img.naturalHeight : ratioRef.current;
     ratioRef.current = r;
-    const az = clamp(coverZoomFor(r), ZOOM_MIN, ZOOM_MAX);
-    setAutoZoom(az);
-    if (!touchedRef.current) setZoom(az);
+    setAutoZoom(1);
+    if (!touchedRef.current) setZoom(1);
   }
 
   async function handleSave() {
@@ -185,11 +206,8 @@ export function MatchCardModal({ match, members, title, pbColor, onClose, onSave
     if (!s || !photoBoxRef.current) return;
     touchedRef.current = true;
     const rect = photoBoxRef.current.getBoundingClientRect();
-    const r = ratioRef.current;
-    const containW = Math.min(rect.width, rect.height * r);
-    const containH = Math.min(rect.height, rect.width / r);
-    const cx = Math.max(0, (containW * zoom - rect.width) / 2);
-    const cy = Math.max(0, (containH * zoom - rect.height) / 2);
+    const cx = Math.max(0, (rect.width * zoom - rect.width) / 2);
+    const cy = Math.max(0, (rect.height * zoom - rect.height) / 2);
     setPan({
       x: clamp(s.x + (e.clientX - s.px), -cx, cx),
       y: clamp(s.y + (e.clientY - s.py), -cy, cy),
@@ -245,7 +263,7 @@ export function MatchCardModal({ match, members, title, pbColor, onClose, onSave
                     alt="Foto pertandingan"
                     draggable={false}
                     onLoad={onImgLoad}
-                    className={`h-full w-full object-contain select-none ${allowUpload ? "pointer-events-none" : ""}`}
+                    className={`h-full w-full object-cover select-none ${allowUpload ? "pointer-events-none" : ""}`}
                     style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }}
                   />
                   {dragging && <div className="absolute inset-0 bg-black/10" />}
@@ -256,7 +274,14 @@ export function MatchCardModal({ match, members, title, pbColor, onClose, onSave
                   <p className="mt-2 text-xs font-medium">{allowUpload ? "Belum ada foto" : "Foto belum tersedia"}</p>
                 </div>
               )}
-              <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/90 via-black/50 to-transparent" />
+              {pbLogo && (
+                <img
+                  src={pbLogo}
+                  alt="Logo PB"
+                  className="pointer-events-none absolute left-3 top-3 z-10 h-11 w-11 rounded-full bg-white/90 p-1 shadow-md"
+                />
+              )}
+              <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-transparent" />
               <div className="pointer-events-none absolute right-0 bottom-0 left-0 p-5 text-white">
                 <p className="text-sm font-bold leading-tight">{title}</p>
                 <p className="mt-0.5 text-[11px] font-semibold tracking-wide text-white/70 uppercase">Ganda</p>

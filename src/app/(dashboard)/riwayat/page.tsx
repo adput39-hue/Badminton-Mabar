@@ -112,7 +112,7 @@ export default function RiwayatPage() {
             const t2g2 = m.scoreTeam2Game2 ?? 0;
             const t1g3 = m.scoreTeam1Game3 ?? 0;
             const t2g3 = m.scoreTeam2Game3 ?? 0;
-            const isTwoGame = getNotesText(m.notes).startsWith("2-21");
+            const isTwoGame = getNotesText(m.notes).startsWith("2-");
             const hasG2 = isTwoGame && (m.scoreTeam1Game2 != null || m.scoreTeam2Game2 != null);
             const hasG3 = isTwoGame && (m.scoreTeam1Game3 != null || m.scoreTeam2Game3 != null);
             const gameCols = 1 + (hasG2 ? 1 : 0) + (hasG3 ? 1 : 0);

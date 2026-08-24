@@ -230,7 +230,7 @@ export default function ScoreboardLivePage() {
 
   function modeLabel(notes: string) {
     const mode = scheduleGameMode || notes || "1-30";
-    if (mode.startsWith("2-21")) return "2G21";
+    if (mode.startsWith("2-")) return `2G${mode.split("-")[1]}`;
     if (mode.startsWith("1-42")) return "1G42";
     return "1G30";
   }
@@ -329,7 +329,7 @@ export default function ScoreboardLivePage() {
   function getTeamColor(teamId: string) { return tournamentTeams.find((t) => t.id === teamId)?.color || "#0d9488"; }
 
   const tournamentGameMode = tournamentDetail?.gameFormat || "1x30";
-  const tournamentModeLabel = tournamentGameMode.startsWith("2-21") ? "2G21" : tournamentGameMode.startsWith("1-42") ? "1G42" : "1G30";
+  const tournamentModeLabel = tournamentGameMode.startsWith("2-") ? `2G${tournamentGameMode.split("-")[1]}` : tournamentGameMode.startsWith("1-42") ? "1G42" : "1G30";
 
   const standings = useMemo(() => {
     const mode = tournamentDetail?.standingsMode || "points";
@@ -590,7 +590,7 @@ export default function ScoreboardLivePage() {
                     {hasLive && live ? (
                       <>
                         {(() => {
-                          const isMultiGame = tournamentGameMode.startsWith("2-21");
+                          const isMultiGame = tournamentGameMode.startsWith("2-");
                           const hasG3 = isMultiGame && ((live.scoreTeam1Game3 || 0) > 0 || (live.scoreTeam2Game3 || 0) > 0);
                           const cols = isMultiGame ? (hasG3 ? 4 : 3) : 2;
                           const pSize = isFeatured ? "text-xs sm:text-sm" : "text-[10px] sm:text-[11px]";
@@ -656,7 +656,7 @@ export default function ScoreboardLivePage() {
                                   <div className="flex items-center justify-center gap-1.5 rounded-lg bg-gray-50 px-2 py-1 sm:gap-2 sm:px-3 sm:py-1">
                                     <span className="flex items-center gap-1 text-[9px] text-gray-600 sm:text-[10px]"><Trophy className="h-2.5 w-2.5 text-amber-500 sm:h-3 sm:w-3" /> Round {live.round}</span>
                                     <span className="h-2.5 w-px bg-gray-300" />
-                                    <span className="text-[9px] text-gray-600 sm:text-[10px]">Race to {tournamentGameMode.startsWith("1-42") ? "42" : tournamentGameMode.startsWith("2-21") ? "21" : "30"}</span>
+                                    <span className="text-[9px] text-gray-600 sm:text-[10px]">Race to {tournamentGameMode.startsWith("1-42") ? "42" : tournamentGameMode.startsWith("2-15") ? "15" : tournamentGameMode.startsWith("2-") ? "21" : "30"}</span>
                                   </div>
                                 ) : (
                                   <p className="text-center text-[9px] text-gray-400 sm:text-[10px]">R{live.round} · {tournamentModeLabel}</p>
@@ -719,7 +719,7 @@ export default function ScoreboardLivePage() {
                       const t2g2 = m.scoreTeam2Game2 || 0;
                       const t1g3 = m.scoreTeam1Game3 || 0;
                       const t2g3 = m.scoreTeam2Game3 || 0;
-                      const isTwoGame = tournamentGameMode.startsWith("2-21") || (m.notes || "").includes("2-21");
+                      const isTwoGame = tournamentGameMode.startsWith("2-") || (m.notes || "").includes("2-");
                       const hasG3 = isTwoGame && (t1g3 > 0 || t2g3 > 0);
                       const gameCols = isTwoGame ? (hasG3 ? 3 : 2) : 1;
                       const target = getGameTarget(tournamentGameMode || getNotesText(m.notes));
@@ -965,7 +965,7 @@ export default function ScoreboardLivePage() {
                     {hasLive && live ? (
                       <>
                         {(() => {
-                          const isMultiGame = (scheduleGameMode || getMatchFormat(live)).startsWith("2-21");
+                          const isMultiGame = (scheduleGameMode || getMatchFormat(live)).startsWith("2-");
                           const hasG3 = isMultiGame && ((live.scoreTeam1Game3 || 0) > 0 || (live.scoreTeam2Game3 || 0) > 0);
                           const cols = isMultiGame ? (hasG3 ? 4 : 3) : 2;
                           const pSize = isFeatured ? "text-xs sm:text-sm" : "text-[10px] sm:text-[11px]";
@@ -1031,7 +1031,7 @@ export default function ScoreboardLivePage() {
                                   <div className="flex items-center justify-center gap-1.5 rounded-lg bg-gray-50 px-2 py-1 sm:gap-2 sm:px-3 sm:py-1">
                                     <span className="flex items-center gap-1 text-[9px] text-gray-600 sm:text-[10px]"><Trophy className="h-2.5 w-2.5 text-amber-500 sm:h-3 sm:w-3" /> Round {live.round}</span>
                                     <span className="h-2.5 w-px bg-gray-300" />
-                                    <span className="text-[9px] text-gray-600 sm:text-[10px]">Race to {(scheduleGameMode || getMatchFormat(live)).startsWith("1-42") ? "42" : (scheduleGameMode || getMatchFormat(live)).startsWith("2-21") ? "21" : "30"}</span>
+                                    <span className="text-[9px] text-gray-600 sm:text-[10px]">Race to {(scheduleGameMode || getMatchFormat(live)).startsWith("1-42") ? "42" : (scheduleGameMode || getMatchFormat(live)).startsWith("2-15") ? "15" : (scheduleGameMode || getMatchFormat(live)).startsWith("2-") ? "21" : "30"}</span>
                                   </div>
                                 ) : (
                                   <p className="text-center text-[9px] text-gray-400 sm:text-[10px]">R{live.round} · {modeLabel(live.notes || "1-30")}</p>
@@ -1081,7 +1081,7 @@ export default function ScoreboardLivePage() {
                   const t2g2 = m.scoreTeam2Game2 || 0;
                   const t1g3 = m.scoreTeam1Game3 || 0;
                   const t2g3 = m.scoreTeam2Game3 || 0;
-                  const isTwoGame = scheduleGameMode.startsWith("2-21") || (m.notes || "").includes("2-21");
+                  const isTwoGame = scheduleGameMode.startsWith("2-") || (m.notes || "").includes("2-");
                   const hasG3 = isTwoGame && (t1g3 > 0 || t2g3 > 0);
                   const gameCols = isTwoGame ? (hasG3 ? 3 : 2) : 1;
                   const target = getGameTarget(scheduleGameMode || getNotesText(m.notes));

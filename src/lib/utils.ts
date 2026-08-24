@@ -24,6 +24,7 @@ export function getNotesText(notes: string | null | undefined): string {
 
 export function getGameTarget(format: string): number {
   if (format.startsWith("1-42")) return 42;
+  if (format.startsWith("2-15")) return 15;
   if (format.startsWith("2-21")) return 21;
   return 30;
 }
@@ -31,6 +32,7 @@ export function getGameTarget(format: string): number {
 export function getGameWinner(s1: number, s2: number, target: number): 1 | 2 | null {
   if (s1 >= target && s1 - s2 >= 2) return 1;
   if (s2 >= target && s2 - s1 >= 2) return 2;
-  if (s1 >= 30 || s2 >= 30) return s1 > s2 ? 1 : s2 > s1 ? 2 : null;
+  const cap = target === 15 ? 17 : 30;
+  if (s1 >= cap || s2 >= cap) return s1 > s2 ? 1 : s2 > s1 ? 2 : null;
   return null;
 }
