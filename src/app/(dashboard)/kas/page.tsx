@@ -36,7 +36,7 @@ export default function KasPage() {
   if (!mutasisLoaded || !biayasLoaded) return <LoadingSpinner />;
 
   return (
-    <div className="mx-auto max-w-6xl">
+      <div className="mx-auto max-w-6xl">
       <div className="mb-6">
         <h1 className="text-2xl font-bold text-gray-900">Kas PB</h1>
         <p className="mt-0.5 text-sm text-gray-500">Ringkasan keuangan {mutasis.length} transaksi</p>

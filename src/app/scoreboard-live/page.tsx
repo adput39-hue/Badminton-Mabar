@@ -23,7 +23,7 @@ const courtColors = [
 
 export default function ScoreboardLivePage() {
   useWakeLock();
-  const { schedules, members, tournaments, loaded } = useControlData(60000);
+  const { schedules, members, tournaments, loaded } = useControlData(0);
   const [matches, setMatches] = useState<ApiMatch[]>([]);
   const matchesLoadedRef = useRef(false);
   const liveScoresRef = useRef<Record<string, Record<string, unknown>>>({});
@@ -39,7 +39,7 @@ export default function ScoreboardLivePage() {
             const live = fb[m.id];
             if (!live) return m;
             const liveStatus = (live.status as string) || m.status;
-            if (liveStatus === "completed") return m;
+            if (liveStatus === "completed") return { ...m, status: "completed" };
             return {
               ...m,
               courtNumber: (live.courtNumber as number) ?? m.courtNumber,
@@ -70,8 +70,8 @@ export default function ScoreboardLivePage() {
         liveScoresRef.current = scores;
         setMatches((prev) => {
           const seenIds = new Set(prev.map((m) => m.id));
-          const newIds = Object.keys(scores).filter((id) => !seenIds.has(id));
-          if (newIds.length > 0 && !seen.has(newIds[0])) {
+          const newIds = Object.keys(scores).filter((id) => !seenIds.has(id) && !seen.has(id));
+          if (newIds.length > 0) {
             newIds.forEach((id) => seen.add(id));
             const pbId = JSON.parse(localStorage.getItem("user") || "{}").pbId || new URLSearchParams(window.location.search).get("pbId") || "";
             fetch(`/api/matches?ids=${newIds.join(",")}`, { headers: { "x-pb-id": pbId } })
@@ -88,7 +88,7 @@ export default function ScoreboardLivePage() {
             const live = scores[m.id];
             if (!live) return m;
             const liveStatus = (live.status as string) || m.status;
-            if (liveStatus === "completed") return m;
+            if (liveStatus === "completed") return { ...m, status: "completed" };
             return {
               ...m,
               courtNumber: (live.courtNumber as number) ?? m.courtNumber,
@@ -147,7 +147,21 @@ export default function ScoreboardLivePage() {
     if (schedId) { window.history.pushState(null, ""); setSelSparingId(schedId); }
     else if (mabarId) { window.history.pushState(null, ""); setSelMabarId(mabarId); }
     else if (tourneyId) { window.history.pushState(null, ""); setSelTournamentId(tourneyId); }
+    else if (params.get("mode") === "sparing" && params.get("id")) { window.history.pushState(null, ""); setSelSparingId(params.get("id")!); }
+    else if (params.get("mode") === "turnamen" && params.get("id")) { window.history.pushState(null, ""); setSelTournamentId(params.get("id")!); }
+    else if (params.get("mode") === "mabar" && params.get("id")) { window.history.pushState(null, ""); setSelMabarId(params.get("id")!); }
+    if (params.get("round") !== null) setSelRound(Number(params.get("round")));
   }, []);
+
+  useEffect(() => {
+    const params = new URLSearchParams();
+    if (selSparingId) { params.set("mode", "sparing"); params.set("id", selSparingId); }
+    else if (selTournamentId) { params.set("mode", "turnamen"); params.set("id", selTournamentId); }
+    else if (selMabarId) { params.set("mode", "mabar"); params.set("id", selMabarId); }
+    if (selRound > 1) params.set("round", String(selRound));
+    const qs = params.toString();
+    history.replaceState(null, "", qs ? `?${qs}` : window.location.pathname);
+  }, [selSparingId, selTournamentId, selMabarId, selRound]);
 
   const sparings = useMemo(() =>
     schedules.filter((s) => s.sparingOpponent).sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()),
@@ -221,6 +235,20 @@ export default function ScoreboardLivePage() {
     return "1G30";
   }
 
+  function getMatchFormat(m: { notes?: string | null } | null | undefined): string {
+    if (!m?.notes) return "";
+    try {
+      const n = JSON.parse(m.notes);
+      if (typeof n === "string") return n;
+      if (n.text) return n.text;
+      if (n.draftGames) return n.draftGames;
+      if (n.gameMode) return n.gameMode;
+    } catch {
+      if (m.notes.startsWith("1-") || m.notes.startsWith("2-")) return m.notes.split(",")[0];
+    }
+    return "";
+  }
+
   const roundStatsMap = useMemo(() => {
     const map: Record<number, { kitaWins: number; lawanWins: number }> = {};
     for (let r = 1; r <= totalRounds; r++) {
@@ -251,15 +279,17 @@ export default function ScoreboardLivePage() {
     return { t1, t2, draws, total: completed.length };
   }, [sparingMatches]);
 
-  const viewRef = useRef({ selSparingId, selTournamentId, selMabarId });
-  useEffect(() => { viewRef.current = { selSparingId, selTournamentId, selMabarId }; });
-
   useEffect(() => {
     const handlePop = () => {
-      const v = viewRef.current;
-      if (v.selSparingId) { setSelSparingId(null); }
-      if (v.selTournamentId) { setSelTournamentId(null); }
-      if (v.selMabarId) { setSelMabarId(null); }
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const mode = params.get("mode");
+        const id = params.get("id");
+        setSelSparingId(mode === "sparing" && id ? id : null);
+        setSelTournamentId(mode === "turnamen" && id ? id : null);
+        setSelMabarId(mode === "mabar" && id ? id : null);
+        if (params.get("round") !== null) setSelRound(Number(params.get("round")));
+      } catch {}
     };
     window.addEventListener("popstate", handlePop);
     return () => window.removeEventListener("popstate", handlePop);
@@ -358,7 +388,7 @@ export default function ScoreboardLivePage() {
               {sparings.map((s, i) => {
                 const sColor = courtColors[i % courtColors.length];
                 return (
-                  <button key={s.id} onClick={() => { history.pushState(null, ""); setSelSparingId(s.id); }}
+                  <button key={s.id} onClick={() => { history.pushState(null, "", `?mode=sparing&id=${s.id}`); setSelSparingId(s.id); }}
                     className="group relative overflow-hidden rounded-2xl border border-gray-200 bg-white p-4 text-left shadow-sm transition-all hover:shadow-md hover:border-[var(--color-primary)] sm:p-5">
                     <div className="flex items-start gap-3 sm:gap-4">
                       <div className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl sm:h-14 sm:w-14 ${sColor.bg}`}>
@@ -386,7 +416,7 @@ export default function ScoreboardLivePage() {
             ) : (
             <div className="grid gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3">
               {tournaments.map((t) => (
-                <button key={t.id} onClick={() => { history.pushState(null, ""); setSelTournamentId(t.id); }}
+                <button key={t.id} onClick={() => { history.pushState(null, "", `?mode=turnamen&id=${t.id}`); setSelTournamentId(t.id); }}
                   className="group relative overflow-hidden rounded-2xl border border-gray-200 bg-white p-4 text-left shadow-sm transition-all hover:shadow-md hover:border-[var(--color-primary)] sm:p-5">
                   <div className="flex items-start gap-3 sm:gap-4">
                     <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-yellow-500 sm:h-14 sm:w-14">
@@ -415,7 +445,7 @@ export default function ScoreboardLivePage() {
               {mabarSchedules.map((s, i) => {
                 const sColor = courtColors[i % courtColors.length];
                 return (
-                  <button key={s.id} onClick={() => { history.pushState(null, ""); setSelMabarId(s.id); }}
+                  <button key={s.id} onClick={() => { history.pushState(null, "", `?mode=mabar&id=${s.id}`); setSelMabarId(s.id); }}
                     className="group relative overflow-hidden rounded-2xl border border-gray-200 bg-white p-4 text-left shadow-sm transition-all hover:shadow-md hover:border-[var(--color-primary)] sm:p-5">
                     <div className="flex items-start gap-3 sm:gap-4">
                       <div className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl sm:h-14 sm:w-14 ${sColor.bg}`}>
@@ -524,11 +554,11 @@ export default function ScoreboardLivePage() {
               </div>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:gap-3 lg:grid-cols-3">
                 {(() => {
-                  const liveIdx = courts.findIndex((_, i) => tourneyMatches.some((m) => m.courtNumber === i + 1 && m.status !== "completed"));
+                  const liveIdx = courts.findIndex((_, i) => tourneyMatches.some((m) => m.courtNumber === i + 1 && m.status !== "completed" && ((liveScoresRef.current[m.id]?.scoreTeam1 != null) || (liveScoresRef.current[m.id]?.scoreTeam2 != null))));
                   return courts.map((court, i) => {
                   const color = courtColors[i % courtColors.length];
-                  const liveMatches = tourneyMatches.filter((m) => m.courtNumber === i + 1 && m.status !== "completed");
-                  const live = liveMatches[0] || null;
+                  const liveMatches = tourneyMatches.filter((m) => m.courtNumber === i + 1 && m.status !== "completed" && ((liveScoresRef.current[m.id]?.scoreTeam1 != null) || (liveScoresRef.current[m.id]?.scoreTeam2 != null)));
+                  const live = liveMatches.find((m) => liveScoresRef.current[m.id]?.isActive === true) || liveMatches[0] || null;
                   const hasLive = !!live;
                   const isFeatured = hasLive && i === liveIdx;
                   const serveTeam = live ? (() => {
@@ -540,7 +570,7 @@ export default function ScoreboardLivePage() {
                     if (s2 > s1) return 2;
                     return null;
                   })() : null;                return (
-                  <div key={i} className={`relative flex min-h-[150px] flex-col rounded-xl border-2 bg-white p-3 shadow-sm sm:min-h-[170px] sm:p-4 ${hasLive ? color.border : "border-gray-200"}`}>
+                  <div key={i} className={`relative flex min-h-[150px] min-w-0 flex-col overflow-hidden rounded-xl border-2 bg-white p-3 shadow-sm sm:min-h-[170px] sm:p-4 ${hasLive ? color.border : "border-gray-200"}`}>
                     <div className="flex items-center justify-between gap-2">
                       <h3 className={`flex items-center gap-1.5 font-bold text-gray-900 ${isFeatured ? "text-base sm:text-lg" : "text-sm sm:text-base"}`}>
                         <span className={`rounded ${color.bg} px-1.5 py-0.5 text-[10px] font-black text-white sm:px-2 sm:py-1 sm:text-xs`}>{court.name}</span>
@@ -567,7 +597,7 @@ export default function ScoreboardLivePage() {
                           const scoreSize = isFeatured ? "text-xs sm:text-sm" : "text-[11px] sm:text-xs";
                           const boxH = isFeatured ? "h-7 w-9 sm:h-9 sm:w-11" : "h-6 w-8 sm:h-8 sm:w-10";
                           return (
-                            <div className="mt-2 sm:mt-3" style={{ display: "grid", gridTemplateColumns: `1fr repeat(${cols - 1}, min-content)`, gap: "0.25rem 0.25rem", alignItems: "center" }}>
+                            <div className="mt-2 sm:mt-3" style={{ display: "grid", gridTemplateColumns: `minmax(0, 1fr) repeat(${cols - 1}, min-content)`, gap: "0.25rem 0.25rem", alignItems: "center" }}>
                               {/* Header */}
                               <div className="text-xs font-semibold uppercase tracking-wider whitespace-nowrap text-gray-400 sm:text-sm">PASANGAN</div>
                               <div className="text-center text-xs font-semibold uppercase tracking-wider whitespace-nowrap text-gray-400 sm:text-sm">GAME 1</div>
@@ -697,7 +727,7 @@ export default function ScoreboardLivePage() {
                       const g2w = isTwoGame ? getGameWinner(t1g2, t2g2, target) : null;
                       const g3w = hasG3 ? getGameWinner(t1g3, t2g3, target) : null;
                       return (
-                        <div key={m.id} className={`relative rounded-xl border bg-white p-4 shadow-sm sm:p-5 ${hasCourt ? (color.border || "border-gray-200") : "border-gray-200"}`}>
+                        <div key={m.id} className={`relative min-w-0 overflow-hidden rounded-xl border bg-white p-4 shadow-sm sm:p-5 ${hasCourt ? (color.border || "border-gray-200") : "border-gray-200"}`}>
                           {/* Court label */}
                           <div className="mb-1.5 flex items-center justify-between">
                             <span className="flex items-center gap-1.5 text-sm font-bold text-gray-700 sm:text-base">
@@ -717,7 +747,7 @@ export default function ScoreboardLivePage() {
                             )}
                           </div>
                           {/* Grid table */}
-                          <div style={{ display: "grid", gridTemplateColumns: `1fr repeat(${gameCols}, min-content)`, gap: "0.25rem 0.25rem", alignItems: "center" }}>
+                          <div style={{ display: "grid", gridTemplateColumns: `minmax(0, 1fr) repeat(${gameCols}, min-content)`, gap: "0.25rem 0.25rem", alignItems: "center" }}>
                             <div className="text-xs font-semibold uppercase tracking-wider whitespace-nowrap text-gray-400 sm:text-sm">PASANGAN</div>
                             <div className="text-center text-xs font-semibold uppercase tracking-wider whitespace-nowrap text-gray-400 sm:text-sm">GAME 1</div>
                             {isTwoGame && <div className="text-center text-xs font-semibold uppercase tracking-wider whitespace-nowrap text-gray-400 sm:text-sm">GAME 2</div>}
@@ -899,11 +929,11 @@ export default function ScoreboardLivePage() {
             </div>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:gap-3 lg:grid-cols-3">
               {(() => {
-                const liveIdx = courts.findIndex((_, i) => sparingMatches.some((m) => m.courtNumber === i + 1 && m.status !== "completed"));
+                const liveIdx = courts.findIndex((_, i) => sparingMatches.some((m) => m.courtNumber === i + 1 && m.status !== "completed" && ((liveScoresRef.current[m.id]?.scoreTeam1 != null) || (liveScoresRef.current[m.id]?.scoreTeam2 != null))));
                 return courts.map((court, i) => {
                 const color = courtColors[i % courtColors.length];
-                const liveMatches = sparingMatches.filter((m) => m.courtNumber === i + 1 && m.status !== "completed");
-                const live = liveMatches[0] || null;
+                const liveMatches = sparingMatches.filter((m) => m.courtNumber === i + 1 && m.status !== "completed" && ((liveScoresRef.current[m.id]?.scoreTeam1 != null) || (liveScoresRef.current[m.id]?.scoreTeam2 != null)));
+                const live = liveMatches.find((m) => liveScoresRef.current[m.id]?.isActive === true) || liveMatches[0] || null;
                 const hasLive = !!live;
                 const isFeatured = hasLive && i === liveIdx;
                 const serveTeam = live ? (() => {
@@ -915,7 +945,7 @@ export default function ScoreboardLivePage() {
                   if (s2 > s1) return 2;
                   return null;
                 })() : null;                return (
-                  <div key={i} className={`relative flex min-h-[150px] flex-col rounded-xl border-2 bg-white p-3 shadow-sm sm:min-h-[170px] sm:p-4 ${hasLive ? color.border : "border-gray-200"}`}>
+                  <div key={i} className={`relative flex min-h-[150px] min-w-0 flex-col overflow-hidden rounded-xl border-2 bg-white p-3 shadow-sm sm:min-h-[170px] sm:p-4 ${hasLive ? color.border : "border-gray-200"}`}>
                     <div className="flex items-center justify-between gap-2">
                       <h3 className={`flex items-center gap-1.5 font-bold text-gray-900 ${isFeatured ? "text-base sm:text-lg" : "text-sm sm:text-base"}`}>
                         <span className={`rounded ${color.bg} px-1.5 py-0.5 text-[10px] font-black text-white sm:px-2 sm:py-1 sm:text-xs`}>{court.name}</span>
@@ -935,14 +965,14 @@ export default function ScoreboardLivePage() {
                     {hasLive && live ? (
                       <>
                         {(() => {
-                          const isMultiGame = scheduleGameMode.startsWith("2-21");
+                          const isMultiGame = (scheduleGameMode || getMatchFormat(live)).startsWith("2-21");
                           const hasG3 = isMultiGame && ((live.scoreTeam1Game3 || 0) > 0 || (live.scoreTeam2Game3 || 0) > 0);
                           const cols = isMultiGame ? (hasG3 ? 4 : 3) : 2;
                           const pSize = isFeatured ? "text-xs sm:text-sm" : "text-[10px] sm:text-[11px]";
                           const scoreSize = isFeatured ? "text-xs sm:text-sm" : "text-[11px] sm:text-xs";
                           const boxH = isFeatured ? "h-7 w-9 sm:h-9 sm:w-11" : "h-6 w-8 sm:h-8 sm:w-10";
                           return (
-                            <div className="mt-2 sm:mt-3" style={{ display: "grid", gridTemplateColumns: `1fr repeat(${cols - 1}, min-content)`, gap: "0.25rem 0.25rem", alignItems: "center" }}>
+                            <div className="mt-2 sm:mt-3" style={{ display: "grid", gridTemplateColumns: `minmax(0, 1fr) repeat(${cols - 1}, min-content)`, gap: "0.25rem 0.25rem", alignItems: "center" }}>
                               {/* Header */}
                               <div className="text-xs font-semibold uppercase tracking-wider whitespace-nowrap text-gray-400 sm:text-sm">PASANGAN</div>
                               <div className="text-center text-xs font-semibold uppercase tracking-wider whitespace-nowrap text-gray-400 sm:text-sm">GAME 1</div>
@@ -1001,7 +1031,7 @@ export default function ScoreboardLivePage() {
                                   <div className="flex items-center justify-center gap-1.5 rounded-lg bg-gray-50 px-2 py-1 sm:gap-2 sm:px-3 sm:py-1">
                                     <span className="flex items-center gap-1 text-[9px] text-gray-600 sm:text-[10px]"><Trophy className="h-2.5 w-2.5 text-amber-500 sm:h-3 sm:w-3" /> Round {live.round}</span>
                                     <span className="h-2.5 w-px bg-gray-300" />
-                                    <span className="text-[9px] text-gray-600 sm:text-[10px]">Race to {scheduleGameMode.startsWith("1-42") ? "42" : scheduleGameMode.startsWith("2-21") ? "21" : "30"}</span>
+                                    <span className="text-[9px] text-gray-600 sm:text-[10px]">Race to {(scheduleGameMode || getMatchFormat(live)).startsWith("1-42") ? "42" : (scheduleGameMode || getMatchFormat(live)).startsWith("2-21") ? "21" : "30"}</span>
                                   </div>
                                 ) : (
                                   <p className="text-center text-[9px] text-gray-400 sm:text-[10px]">R{live.round} · {modeLabel(live.notes || "1-30")}</p>
@@ -1032,7 +1062,7 @@ export default function ScoreboardLivePage() {
           {/* Hasil Pertandingan */}
           <h2 className="mb-2 text-[10px] font-semibold tracking-wide text-gray-700 uppercase sm:text-xs">Hasil Pertandingan</h2>
           {roundMatches.length > 0 ? (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4 xl:grid-cols-5">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3">
               {roundMatches
                 .sort((a, b) => {
                   if (a.status !== "completed" && b.status === "completed") return -1;
@@ -1060,7 +1090,7 @@ export default function ScoreboardLivePage() {
                   const g3w = hasG3 ? getGameWinner(t1g3, t2g3, target) : null;
 
                   return (
-                    <div key={m.id} className={`relative rounded-xl border bg-white p-4 shadow-sm sm:p-5 ${hasCourt ? (color.border || "border-gray-200") : "border-gray-200"}`}>
+                    <div key={m.id} className={`relative min-w-0 overflow-hidden rounded-xl border bg-white p-4 shadow-sm sm:p-5 ${hasCourt ? (color.border || "border-gray-200") : "border-gray-200"}`}>
                       {/* Court label */}
                       <div className="mb-1.5 flex items-center justify-between">
                         <span className="flex items-center gap-1.5 text-sm font-bold text-gray-700 sm:text-base">
@@ -1080,7 +1110,7 @@ export default function ScoreboardLivePage() {
                         )}
                       </div>
                       {/* Grid table */}
-                      <div style={{ display: "grid", gridTemplateColumns: `1fr repeat(${gameCols}, min-content)`, gap: "0.25rem 0.25rem", alignItems: "center" }}>
+                      <div style={{ display: "grid", gridTemplateColumns: `minmax(0, 1fr) repeat(${gameCols}, min-content)`, gap: "0.25rem 0.25rem", alignItems: "center" }}>
                         <div className="text-xs font-semibold uppercase tracking-wider whitespace-nowrap text-gray-400 sm:text-sm">PASANGAN</div>
                         <div className="text-center text-xs font-semibold uppercase tracking-wider whitespace-nowrap text-gray-400 sm:text-sm">GAME 1</div>
                         {isTwoGame && <div className="text-center text-xs font-semibold uppercase tracking-wider whitespace-nowrap text-gray-400 sm:text-sm">GAME 2</div>}

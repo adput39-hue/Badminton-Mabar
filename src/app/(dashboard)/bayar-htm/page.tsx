@@ -210,13 +210,20 @@ export default function BayarHtmPage() {
   if (!schedulesLoaded || !attendancesLoaded || !membersLoaded || !mutasisLoaded || !matchesLoaded) return <LoadingSpinner />;
 
   return (
-    <div className="mx-auto max-w-6xl">
+      <div className="mx-auto max-w-6xl">
       <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Bayar HTM</h1>
           <p className="mt-0.5 text-sm text-gray-500">{htmSchedules.length} jadwal dengan HTM &middot; {totalPaid} pemain sudah bayar</p>
         </div>
         <div className="relative w-full sm:w-64">
+          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Cari jadwal..." className="w-full rounded-xl border border-gray-200 bg-white px-4 py-2.5 pl-10 text-sm shadow-sm focus:border-[var(--color-primary)] focus:ring-2 focus:ring-[var(--color-primary)]/10" />
+        </div>
+      </div>
+
+      <div className="mb-6">
+        <div className="relative w-full">
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
           <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Cari jadwal..." className="w-full rounded-xl border border-gray-200 bg-white px-4 py-2.5 pl-10 text-sm shadow-sm focus:border-[var(--color-primary)] focus:ring-2 focus:ring-[var(--color-primary)]/10" />
         </div>
@@ -326,11 +333,11 @@ export default function BayarHtmPage() {
                       <div className="mt-4 flex items-center justify-between border-t border-gray-100 pt-4">
                         <p className="text-sm text-gray-500">{pesertaPaid.length} / {peserta.length} sudah bayar</p>
                         <div className="flex gap-2">
-                          <button onClick={() => sendUnpaidReminder(s.id)} disabled={waSending !== null} className="inline-flex items-center gap-1.5 rounded-xl border border-green-200 bg-green-50 px-4 py-2 text-sm font-medium text-green-700 transition-all hover:bg-green-100 disabled:opacity-50">
-                            {waSending === s.id ? <><Loader2 className="h-3.5 w-3.5 animate-spin" /> Mengirim...</> : <><MessageCircle className="h-3.5 w-3.5" /> Kirim WA Belum Bayar</>}
+                          <button onClick={() => sendUnpaidReminder(s.id)} disabled={waSending !== null} className="inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-green-200 bg-green-50 px-3 py-2 text-sm font-medium text-green-700 transition-all hover:bg-green-100 disabled:opacity-50">
+                            {waSending === s.id ? <><Loader2 className="h-3.5 w-3.5 animate-spin" /> Mengirim...</> : <><MessageCircle className="h-3.5 w-3.5 shrink-0" /> Kirim WA Belum Bayar</>}
                           </button>
-                          <button onClick={() => setExpandId(null)} disabled={savingScheduleId === s.id} className="rounded-xl border border-gray-200 px-4 py-2 text-sm font-medium text-gray-600 hover:bg-gray-50 disabled:opacity-50">Batal</button>
-                          <button onClick={() => savePaid(s.id)} disabled={savingScheduleId === s.id} className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--color-primary)] px-5 py-2 text-sm font-semibold text-white shadow-sm hover:bg-[var(--color-primary-hover)] disabled:opacity-50">{savingScheduleId === s.id ? <><Loader2 className="h-4 w-4 animate-spin" /> Menyimpan...</> : <><Save className="h-3.5 w-3.5" /> Simpan</>}</button>
+                          <button onClick={() => setExpandId(null)} disabled={savingScheduleId === s.id} className="inline-flex flex-1 items-center justify-center whitespace-nowrap rounded-xl border border-gray-200 px-3 py-2 text-sm font-medium text-gray-600 hover:bg-gray-50 disabled:opacity-50">Batal</button>
+                          <button onClick={() => savePaid(s.id)} disabled={savingScheduleId === s.id} className="inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-[var(--color-primary)] px-3 py-2 text-sm font-semibold text-white shadow-sm hover:bg-[var(--color-primary-hover)] disabled:opacity-50">{savingScheduleId === s.id ? <><Loader2 className="h-4 w-4 animate-spin" /> Menyimpan...</> : <><Save className="h-3.5 w-3.5 shrink-0" /> Simpan</>}</button>
                         </div>
                       </div>
                     )}

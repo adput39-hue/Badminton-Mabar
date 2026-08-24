@@ -1166,6 +1166,33 @@ async function attendancesBatchPost(request: Request) {
   return NextResponse.json(result, { status: 201 });
 }
 
+async function attendancesBatchUpsertPost(request: Request) {
+  const body = await request.json();
+  const { scheduleId, attendances } = body as { scheduleId: string; attendances: { memberId: string; status: string }[] };
+  if (!scheduleId || !Array.isArray(attendances)) {
+    return NextResponse.json({ error: "scheduleId and attendances array required" }, { status: 400 });
+  }
+  const result = await prisma.$transaction(async (tx) => {
+    const out: unknown[] = [];
+    for (const a of attendances) {
+      const existing = await tx.attendance.findUnique({
+        where: { scheduleId_memberId: { scheduleId, memberId: a.memberId } },
+      });
+      if (existing) {
+        out.push(await tx.attendance.update({ where: { id: existing.id }, data: { status: a.status } }));
+      } else {
+        out.push(
+          await tx.attendance.create({
+            data: { scheduleId, memberId: a.memberId, status: a.status, confirmedAt: new Date() },
+          })
+        );
+      }
+    }
+    return out;
+  });
+  return NextResponse.json(result, { status: 201 });
+}
+
 const MATCH_CARD_RETENTION_MS = 3 * 24 * 60 * 60 * 1000;
 
 async function runMatchCardCleanup() {
@@ -2500,6 +2527,8 @@ async function dispatch(request: Request, path: string[], method: string): Promi
       if (method === "POST") return attendancesPost(request);
     } else if (b === "batch") {
       if (method === "POST") return attendancesBatchPost(request);
+    } else if (b === "batch-upsert") {
+      if (method === "POST") return attendancesBatchUpsertPost(request);
     } else if (!c) {
       if (method === "PUT") return attendancePut(request, { params: Promise.resolve({ id: b }) });
       if (method === "DELETE") return attendanceDelete(request, { params: Promise.resolve({ id: b }) });

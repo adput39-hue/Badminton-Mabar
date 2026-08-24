@@ -418,14 +418,15 @@ export default function SparingPage() {
           <h1 className="text-2xl font-bold text-gray-900">{pbName || "Sparing"}</h1>
           <p className="mt-0.5 text-sm text-gray-500">{sparings.length} sparing tersimpan</p>
         </div>
-        <div className="flex items-center gap-2">
-          {selectedSparing && (
-            <Link href="/sparing/match" className="inline-flex items-center gap-1.5 rounded-xl border border-gray-200 px-4 py-2.5 text-sm font-medium text-gray-700 transition-all hover:bg-gray-50"><ExternalLink className="h-3.5 w-3.5" /> Match Controller</Link>
-          )}
-          <button onClick={() => setShowCreate(true)} className="inline-flex items-center gap-2 rounded-xl bg-[var(--color-primary)] px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-[var(--color-primary-hover)]">
+      </div>
+
+      <div className="mb-6 flex items-center justify-end gap-2">
+        {selectedSparing && (
+          <Link href="/sparing/match" className="inline-flex items-center gap-1.5 rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 transition-all hover:bg-gray-50"><ExternalLink className="h-3.5 w-3.5" /> Match Controller</Link>
+        )}
+        <button onClick={() => setShowCreate(true)} className="inline-flex items-center gap-2 rounded-xl bg-[var(--color-primary)] px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-[var(--color-primary-hover)]">
           <Plus className="h-4 w-4" /> Sparing Baru
         </button>
-        </div>
       </div>
 
       {sparings.length === 0 ? (

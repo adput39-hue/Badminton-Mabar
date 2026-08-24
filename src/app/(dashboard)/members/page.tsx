@@ -4,7 +4,7 @@ import { useState, useRef, useMemo } from "react";
 import { useToast } from "@/components/toast";
 import { useApi } from "@/lib/api-store";
 import type { ApiMember as Member, ApiAttendance, ApiMatch, ApiMatchHistory } from "@/lib/api-types";
-import { Plus, Pencil, Trash2, X, Search, UserCheck, UserX, Camera, MapPin, Venus, Mars, FileSpreadsheet, Upload } from "lucide-react";
+import { Plus, Pencil, Trash2, X, Search, UserCheck, UserX, Camera, MapPin, Venus, Mars, FileSpreadsheet, Upload, Users as UsersIcon } from "lucide-react";
 import { toTitleCase, todayDateOnly } from "@/lib/utils";
 import { LoadingSpinner } from "@/components/loading-spinner";
 import { compressImage } from "@/lib/compress-image";
@@ -208,35 +208,36 @@ export default function MembersPage() {
           <h1 className="text-2xl font-bold text-gray-900">Anggota</h1>
           <p className="mt-0.5 text-sm text-gray-500">{internalMembers.length} total anggota</p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button onClick={downloadTemplate} className="inline-flex items-center gap-2 rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm font-semibold text-gray-700 shadow-sm transition-all hover:bg-gray-50">
-            <FileSpreadsheet className="h-4 w-4" /> Template
-          </button>
-          <button onClick={() => importFileRef.current?.click()} disabled={importing} className="inline-flex items-center gap-2 rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm font-semibold text-gray-700 shadow-sm transition-all hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed">
-            {importing ? <><span className="h-4 w-4 animate-spin rounded-full border-2 border-gray-300 border-t-gray-600" /> Mengimpor...</> : <><Upload className="h-4 w-4" /> Import Excel</>}
-          </button>
-          <button onClick={openAdd} className="inline-flex items-center gap-2 rounded-xl bg-[var(--color-primary)] px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-all hover:bg-[var(--color-primary-hover)] hover:shadow-md">
-            <Plus className="h-4 w-4" /> Tambah Anggota
-          </button>
-          <input ref={importFileRef} type="file" accept=".xlsx,.xls,.csv" onChange={handleImportFile} className="hidden" />
-        </div>
+      </div>
+
+      <div className="mb-6 flex flex-wrap items-center justify-end gap-2">
+        <button onClick={downloadTemplate} className="inline-flex items-center gap-2 rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm font-semibold text-gray-700 shadow-sm transition-all hover:bg-gray-50">
+          <FileSpreadsheet className="h-4 w-4" /> Template
+        </button>
+        <button onClick={() => importFileRef.current?.click()} disabled={importing} className="inline-flex items-center gap-2 rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm font-semibold text-gray-700 shadow-sm transition-all hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed">
+          {importing ? <><span className="h-4 w-4 animate-spin rounded-full border-2 border-gray-300 border-t-gray-600" /> Mengimpor...</> : <><Upload className="h-4 w-4" /> Import Excel</>}
+        </button>
+        <button onClick={openAdd} className="inline-flex items-center gap-2 rounded-xl bg-[var(--color-primary)] px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-all hover:bg-[var(--color-primary-hover)] hover:shadow-md">
+          <Plus className="h-4 w-4" /> Tambah Anggota
+        </button>
+        <input ref={importFileRef} type="file" accept=".xlsx,.xls,.csv" onChange={handleImportFile} className="hidden" />
       </div>
 
       <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center">
         <div className="relative flex-1">
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
-          <input value={search} onChange={onSearch} placeholder="Cari anggota..." className="w-full rounded-xl border border-gray-200 bg-white py-2.5 pl-10 pr-4 text-sm text-gray-900 placeholder:text-gray-400 shadow-sm focus:border-[var(--color-primary)] focus:ring-2 focus:ring-[var(--color-primary)]/10" />
+            <input value={search} onChange={onSearch} placeholder="Cari anggota..." className="w-full rounded-xl border border-gray-200 bg-white py-2.5 pl-10 pr-4 text-sm text-gray-900 placeholder:text-gray-400 shadow-sm focus:border-[var(--color-primary)] focus:ring-2 focus:ring-[var(--color-primary)]/10" />
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            <button onClick={() => onFilterClass("all")} className={`rounded-lg px-3.5 py-2 text-xs font-medium transition-all ${filterClass === "all" ? "bg-[var(--color-primary)] text-white shadow-sm" : "bg-white text-gray-600 border border-gray-200 hover:bg-gray-50"}`}>Semua</button>
+            {CLASSES.map((k) => (
+              <button key={k} onClick={() => onFilterClass(k)} className={`rounded-lg px-3 py-2 text-xs font-medium transition-all ${filterClass === k ? "text-white shadow-sm" : "bg-white text-gray-600 border border-gray-200 hover:bg-gray-50"}`}
+                style={filterClass === k ? { backgroundImage: classColors[k].replace("bg-gradient-to-br ", "") } : {}}>
+                {k}
+              </button>
+            ))}
+          </div>
         </div>
-        <div className="flex flex-wrap gap-1.5">
-          <button onClick={() => onFilterClass("all")} className={`rounded-lg px-3.5 py-2 text-xs font-medium transition-all ${filterClass === "all" ? "bg-[var(--color-primary)] text-white shadow-sm" : "bg-white text-gray-600 border border-gray-200 hover:bg-gray-50"}`}>Semua</button>
-          {CLASSES.map((k) => (
-            <button key={k} onClick={() => onFilterClass(k)} className={`rounded-lg px-3 py-2 text-xs font-medium transition-all ${filterClass === k ? "text-white shadow-sm" : "bg-white text-gray-600 border border-gray-200 hover:bg-gray-50"}`}
-              style={filterClass === k ? { backgroundImage: classColors[k].replace("bg-gradient-to-br ", "") } : {}}>
-              {k}
-            </button>
-          ))}
-        </div>
-      </div>
 
       {filtered.length === 0 ? (
         <div className="rounded-2xl border border-gray-200 bg-white px-6 py-16 text-center shadow-sm">

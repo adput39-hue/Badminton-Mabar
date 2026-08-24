@@ -9,6 +9,7 @@ import CourtIcon from "@/components/court-icon";
 import { LoadingSpinner } from "@/components/loading-spinner";
 import { buildPairingSuggestions, type PairingRecord, type PairingSuggestion } from "@/lib/pairing";
 import { toDateOnly, todayDateOnly } from "@/lib/utils";
+import { writeLiveScore, readLiveScore } from "@/lib/firebase";
 
 const courtColors = [
   { bg: "bg-green-500", border: "border-green-500", text: "text-green-600", badge: "bg-green-100 text-green-700", badgeIcon: "text-green-500", liveBadge: "bg-green-500 text-white" },
@@ -21,7 +22,7 @@ const courtColors = [
 export default function MabarPage() {
   const { items: schedules, update: updateSchedule, loaded: schedulesLoaded } = useApi<ApiSchedule>("schedules");
   const { items: members, loaded: membersLoaded } = useApi<ApiMember>("members");
-  const { items: attendances, update: updateAtt, add: addAtt, remove: removeAtt, loaded: attendancesLoaded } = useApi<ApiAttendance>("attendances", "", 60000);
+  const { items: attendances, update: updateAtt, add: addAtt, remove: removeAtt, batch: batchAtt, loaded: attendancesLoaded } = useApi<ApiAttendance>("attendances", "", 60000);
   const { items: matches, add: addMatch, update: updateMatch, remove: removeMatch, loaded: matchesLoaded } = useApi<ApiMatch>("matches");
   const { items: history, add: addHistory, loaded: historyLoaded } = useApi<ApiMatchHistory>("match-history");
 
@@ -59,6 +60,18 @@ export default function MabarPage() {
   const [showReferensi, setShowReferensi] = useState(false);
   const [pairMode, setPairMode] = useState<"all" | string>("all");
   const [assignCourtFor, setAssignCourtFor] = useState<string | null>(null);
+  const [scoringByCourt, setScoringByCourt] = useState<Record<number, string | null>>({});
+  const [scoringMatch, setScoringMatch] = useState<ApiMatch | null>(null);
+  const [scoringCurGame, setScoringCurGame] = useState<1 | 2 | 3>(1);
+  const [scoringSaving, setScoringSaving] = useState(false);
+  const [scoringLoading, setScoringLoading] = useState(false);
+  const [scoringCockCount, setScoringCockCount] = useState("1");
+  const [scoringStartedAt, setScoringStartedAt] = useState<number | null>(null);
+  const scoringStartedAtRef = useRef<string | null>(null);
+  const [scoringNow, setScoringNow] = useState(Date.now());
+  const [scoringConfirmFinish, setScoringConfirmFinish] = useState(false);
+  const [scoringFinishAsDraw, setScoringFinishAsDraw] = useState(false);
+  const [scoringConfirmGame3, setScoringConfirmGame3] = useState(false);
   const { toast } = useToast();
 
   function getGameMode(): string {
@@ -133,11 +146,12 @@ export default function MabarPage() {
 
   async function assignCourt(matchId: string, courtIdx: number) {
     await updateMatch(matchId, { courtNumber: courtIdx + 1 });
+    writeLiveScore(matchId, { courtNumber: courtIdx + 1 });
     setAssignCourtFor(null);
   }
 
-  async function handleScore(matchId: string, score1: number, score2: number, cockCount: number, score1g2?: number, score2g2?: number, score1g3?: number, score2g3?: number) {
-    const m = matches.find((x) => x.id === matchId); if (!m) return;
+  async function handleScore(match: ApiMatch, score1: number, score2: number, cockCount: number, score1g2?: number, score2g2?: number, score1g3?: number, score2g3?: number, skipHistory = false) {
+    const m = match;
     let winner: number | null = null;
     if (m.totalGames === 1) {
       winner = score1 > score2 ? 1 : score2 > score1 ? 2 : null;
@@ -152,8 +166,10 @@ export default function MabarPage() {
     const upd: Record<string, unknown> = { scoreTeam1: score1, scoreTeam2: score2, winnerTeam: winner, status: "completed", cockCount };
     if (score1g2 !== undefined) { upd.scoreTeam1Game2 = score1g2; upd.scoreTeam2Game2 = score2g2; }
     if (score1g3 !== undefined) { upd.scoreTeam1Game3 = score1g3; upd.scoreTeam2Game3 = score2g3; } else { upd.scoreTeam1Game3 = null; upd.scoreTeam2Game3 = null; }
-    await updateMatch(matchId, upd);
+    await updateMatch(m.id, upd);
+    writeLiveScore(m.id, { courtNumber: m.courtNumber, scoreTeam1: score1, scoreTeam2: score2, scoreTeam1Game2: score1g2 ?? null, scoreTeam2Game2: score2g2 ?? null, scoreTeam1Game3: score1g3 ?? null, scoreTeam2Game3: score2g3 ?? null, winnerTeam: winner, status: "completed", isActive: false });
     const team1 = [m.team1Player1Id, m.team1Player2Id], team2 = [m.team2Player1Id, m.team2Player2Id];
+    if (skipHistory) return;
     for (const memberId of [...team1, ...team2]) {
       const isTeam1 = team1.includes(memberId);
       const partnerId = isTeam1 ? team1.find((id) => id !== memberId)! : team2.find((id) => id !== memberId)!;
@@ -162,12 +178,231 @@ export default function MabarPage() {
       if (winner === null) result = "draw";
       else if ((isTeam1 && winner === 1) || (!isTeam1 && winner === 2)) result = "win";
       else result = "lose";
-      await addHistory({ matchId, memberId, partnerId, opponent1Id: opp[0], opponent2Id: opp[1], result });
+      await addHistory({ matchId: m.id, memberId, partnerId, opponent1Id: opp[0], opponent2Id: opp[1], result });
     }
   }
 
   async function handleFinish(matchId: string) {
+    const m = matches.find((x) => x.id === matchId); if (!m) return;
     await updateMatch(matchId, { status: "completed", winnerTeam: null });
+    writeLiveScore(matchId, { courtNumber: m.courtNumber, status: "completed", winnerTeam: null, isActive: false });
+  }
+
+  function scoringModeLabel(m: ApiMatch): string {
+    const ml: Record<string, string> = { "1-30": "1-30", "1-42": "1-42", "2-21": "2-21" };
+    if (m.notes && ml[m.notes]) return m.notes;
+    return m.totalGames === 2 ? "2-21" : "1-30";
+  }
+  function scoringIsTwoGame(m: ApiMatch): boolean {
+    return scoringModeLabel(m).startsWith("2-21");
+  }
+  function scoringSaveToSupabase(id: string, data: Record<string, unknown>) {
+    const pbId = JSON.parse(localStorage.getItem("user") || "{}").pbId || "";
+    fetch(`/api/matches/${id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", "x-pbId": pbId },
+      body: JSON.stringify(data),
+    }).catch(() => {});
+  }
+  function scoringGetTimeNotes(extra: Record<string, unknown>) {
+    const existing = scoringMatch?.notes;
+    let obj: Record<string, unknown> = {};
+    if (existing) {
+      try { obj = JSON.parse(existing); } catch { obj = { text: existing }; }
+    }
+    if (scoringStartedAtRef.current && !extra.startedAt) obj.startedAt = scoringStartedAtRef.current;
+    return JSON.stringify({ ...obj, ...extra });
+  }
+  function scoringSetOptimistic(id: string, data: Record<string, unknown>) {
+    writeLiveScore(id, {
+      courtNumber: scoringMatch?.courtNumber ?? null,
+      ...data,
+    } as Record<string, unknown>);
+    scoringSaveToSupabase(id, data);
+  }
+  function openScoringScore(m: ApiMatch) {
+    setScoringByCourt((p) => ({ ...p, [m.courtNumber ?? 0]: m.id }));
+    const courtNo = m.courtNumber ?? 0;
+    matches.forEach((x) => {
+      if (x.id !== m.id && x.courtNumber === courtNo && x.status !== "completed") {
+        writeLiveScore(x.id, { isActive: false });
+      }
+    });
+    writeLiveScore(m.id, { isActive: true });
+    setScoringMatch(m);
+    setScoringCurGame(1);
+    setScoringLoading(true);
+    if (m.status === "completed") { setScoringLoading(false); return; }
+    readLiveScore(m.id).then((live) => {
+      if (live) {
+        setScoringMatch((prev) => prev ? { ...prev, scoreTeam1: (live.scoreTeam1 as number) ?? prev.scoreTeam1, scoreTeam2: (live.scoreTeam2 as number) ?? prev.scoreTeam2, scoreTeam1Game2: (live.scoreTeam1Game2 as number) ?? prev.scoreTeam1Game2, scoreTeam2Game2: (live.scoreTeam2Game2 as number) ?? prev.scoreTeam2Game2, scoreTeam1Game3: (live.scoreTeam1Game3 as number) ?? prev.scoreTeam1Game3, scoreTeam2Game3: (live.scoreTeam2Game3 as number) ?? prev.scoreTeam2Game3, status: (live.status as string) || prev.status, winnerTeam: (live.winnerTeam as number) ?? prev.winnerTeam, courtNumber: (live.courtNumber as number) ?? prev.courtNumber } : null);
+      }
+    }).catch(() => {}).finally(() => { setScoringLoading(false); });
+  }
+  function closeScoringScore() {
+    setScoringMatch(null);
+    setScoringByCourt((p) => { const n = { ...p }; Object.keys(n).forEach((k) => { if (n[Number(k)] === scoringMatch?.id) n[Number(k)] = null; }); return n; });
+    setScoringConfirmFinish(false); setScoringConfirmGame3(false);
+  }
+
+  useEffect(() => {
+    if (!scoringMatch) { setScoringStartedAt(null); scoringStartedAtRef.current = null; return; }
+    if (scoringMatch.scoreTeam1 !== null || scoringMatch.scoreTeam2 !== null) {
+      setScoringStartedAt(new Date(scoringMatch.updatedAt).getTime());
+      if (scoringMatch.notes) {
+        try { const n = JSON.parse(scoringMatch.notes); if (n.startedAt) scoringStartedAtRef.current = n.startedAt; } catch {}
+      }
+      if (!scoringStartedAtRef.current) scoringStartedAtRef.current = scoringMatch.updatedAt;
+    } else {
+      const startIso = new Date().toISOString();
+      setScoringStartedAt(Date.now());
+      scoringStartedAtRef.current = startIso;
+      const notesStr = scoringGetTimeNotes({ startedAt: startIso });
+      setScoringMatch((prev) => prev ? { ...prev, notes: notesStr } as ApiMatch : prev);
+      scoringSetOptimistic(scoringMatch.id, { scoreTeam1: 0, scoreTeam2: 0, notes: notesStr });
+    }
+  }, [scoringMatch?.id]);
+
+  useEffect(() => {
+    if (!scoringStartedAt) return;
+    const id = setInterval(() => setScoringNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [scoringStartedAt]);
+
+  useEffect(() => {
+    if (!scoringMatch) return;
+    let g1Finished = false, g2Finished = false;
+    if (scoringMatch.notes) {
+      try { const n = JSON.parse(scoringMatch.notes); g1Finished = n.game1Finished === true; g2Finished = n.game2Finished === true; } catch {}
+    }
+    if (scoringIsTwoGame(scoringMatch)) {
+      if ((scoringMatch.scoreTeam1Game3 || 0) > 0 || (scoringMatch.scoreTeam2Game3 || 0) > 0 || g2Finished) setScoringCurGame(3);
+      else if ((scoringMatch.scoreTeam1Game2 || 0) > 0 || (scoringMatch.scoreTeam2Game2 || 0) > 0 || g1Finished) setScoringCurGame(2);
+      else setScoringCurGame(1);
+    }
+  }, [scoringMatch?.id, scoringMatch?.totalGames]);
+
+  function scoringIsGameWon(s1: number, s2: number, m: ApiMatch): boolean {
+    const target = scoringModeLabel(m) === "1-42" ? 42 : scoringModeLabel(m) === "1-30" ? 30 : 21;
+    if (s1 >= target && s1 - s2 >= 2) return true;
+    if (s2 >= target && s2 - s1 >= 2) return true;
+    if (s1 >= 30 || s2 >= 30) return true;
+    return false;
+  }
+  function scoringAddScore(team: 1 | 2) {
+    if (!scoringMatch) return;
+    const m = scoringMatch;
+    const s1 = m.scoreTeam1 || 0, s2 = m.scoreTeam2 || 0;
+    if (!scoringIsTwoGame(m)) {
+      const ns1 = team === 1 ? s1 + 1 : s1;
+      const ns2 = team === 2 ? s2 + 1 : s2;
+      setScoringMatch({ ...m, scoreTeam1: ns1, scoreTeam2: ns2, lastScorer: team } as unknown as ApiMatch);
+      scoringSetOptimistic(m.id, { scoreTeam1: ns1, scoreTeam2: ns2, lastScorer: team });
+      return;
+    }
+    const g2s1 = m.scoreTeam1Game2 || 0, g2s2 = m.scoreTeam2Game2 || 0;
+    const g3s1 = m.scoreTeam1Game3 || 0, g3s2 = m.scoreTeam2Game3 || 0;
+    if (scoringCurGame === 1) {
+      if (scoringIsGameWon(s1, s2, m)) return;
+      const ns1 = team === 1 ? s1 + 1 : s1, ns2 = team === 2 ? s2 + 1 : s2;
+      setScoringMatch({ ...m, scoreTeam1: ns1, scoreTeam2: ns2, lastScorer: team } as unknown as ApiMatch);
+      scoringSetOptimistic(m.id, { scoreTeam1: ns1, scoreTeam2: ns2, lastScorer: team });
+    } else if (scoringCurGame === 2) {
+      if (scoringIsGameWon(g2s1, g2s2, m)) return;
+      const ns1 = team === 1 ? g2s1 + 1 : g2s1, ns2 = team === 2 ? g2s2 + 1 : g2s2;
+      setScoringMatch({ ...m, scoreTeam1Game2: ns1, scoreTeam2Game2: ns2, lastScorer: team } as unknown as ApiMatch);
+      scoringSetOptimistic(m.id, { scoreTeam1Game2: ns1, scoreTeam2Game2: ns2, lastScorer: team });
+    } else {
+      if (scoringIsGameWon(g3s1, g3s2, m)) return;
+      const ns1 = team === 1 ? g3s1 + 1 : g3s1, ns2 = team === 2 ? g3s2 + 1 : g3s2;
+      setScoringMatch({ ...m, scoreTeam1Game3: ns1, scoreTeam2Game3: ns2, lastScorer: team } as unknown as ApiMatch);
+      scoringSetOptimistic(m.id, { scoreTeam1Game3: ns1, scoreTeam2Game3: ns2, lastScorer: team });
+    }
+  }
+  function scoringSubtractScore(team: 1 | 2) {
+    if (!scoringMatch) return;
+    const m = scoringMatch;
+    const s1 = m.scoreTeam1 || 0, s2 = m.scoreTeam2 || 0;
+    if (!scoringIsTwoGame(m)) {
+      const ns1 = team === 1 ? Math.max(0, s1 - 1) : s1;
+      const ns2 = team === 2 ? Math.max(0, s2 - 1) : s2;
+      setScoringMatch({ ...m, scoreTeam1: ns1, scoreTeam2: ns2 } as unknown as ApiMatch);
+      scoringSetOptimistic(m.id, { scoreTeam1: ns1, scoreTeam2: ns2 });
+      return;
+    }
+    const g2s1 = m.scoreTeam1Game2 || 0, g2s2 = m.scoreTeam2Game2 || 0;
+    const g3s1 = m.scoreTeam1Game3 || 0, g3s2 = m.scoreTeam2Game3 || 0;
+    if (scoringCurGame === 1) {
+      const ns1 = team === 1 ? Math.max(0, s1 - 1) : s1, ns2 = team === 2 ? Math.max(0, s2 - 1) : s2;
+      setScoringMatch({ ...m, scoreTeam1: ns1, scoreTeam2: ns2 } as unknown as ApiMatch);
+      scoringSetOptimistic(m.id, { scoreTeam1: ns1, scoreTeam2: ns2 });
+    } else if (scoringCurGame === 2) {
+      const ns1 = team === 1 ? Math.max(0, g2s1 - 1) : g2s1, ns2 = team === 2 ? Math.max(0, g2s2 - 1) : g2s2;
+      setScoringMatch({ ...m, scoreTeam1Game2: ns1, scoreTeam2Game2: ns2 } as unknown as ApiMatch);
+      scoringSetOptimistic(m.id, { scoreTeam1Game2: ns1, scoreTeam2Game2: ns2 });
+    } else {
+      const ns1 = team === 1 ? Math.max(0, g3s1 - 1) : g3s1, ns2 = team === 2 ? Math.max(0, g3s2 - 1) : g3s2;
+      setScoringMatch({ ...m, scoreTeam1Game3: ns1, scoreTeam2Game3: ns2 } as unknown as ApiMatch);
+      scoringSetOptimistic(m.id, { scoreTeam1Game3: ns1, scoreTeam2Game3: ns2 });
+    }
+  }
+  function scoringSwapTeams() {
+    if (!scoringMatch) return;
+    const s = scoringMatch;
+    const s1 = s.scoreTeam1 || 0, s2 = s.scoreTeam2 || 0;
+    const deducedScorer = s1 > s2 ? 1 : s2 > s1 ? 2 : null;
+    const liveScorer = (s as unknown as Record<string, unknown>).lastScorer as number | null | undefined;
+    const currentScorer = liveScorer ?? deducedScorer;
+    const swappedScorer = currentScorer === 1 ? 2 : currentScorer === 2 ? 1 : null;
+    const next = {
+      ...s,
+      team1Player1Id: s.team2Player1Id, team1Player2Id: s.team2Player2Id,
+      team2Player1Id: s.team1Player1Id, team2Player2Id: s.team1Player2Id,
+      scoreTeam1: s.scoreTeam2, scoreTeam2: s.scoreTeam1,
+      scoreTeam1Game2: s.scoreTeam2Game2, scoreTeam2Game2: s.scoreTeam1Game2,
+      scoreTeam1Game3: s.scoreTeam2Game3, scoreTeam2Game3: s.scoreTeam1Game3,
+    };
+    setScoringMatch({ ...next, ...(swappedScorer !== null ? { lastScorer: swappedScorer } : {}) } as unknown as ApiMatch);
+    scoringSetOptimistic(s.id, {
+      team1Player1Id: s.team2Player1Id, team1Player2Id: s.team2Player2Id,
+      team2Player1Id: s.team1Player1Id, team2Player2Id: s.team1Player2Id,
+      scoreTeam1: s.scoreTeam2, scoreTeam2: s.scoreTeam1,
+      scoreTeam1Game2: s.scoreTeam2Game2, scoreTeam2Game2: s.scoreTeam1Game2,
+      scoreTeam1Game3: s.scoreTeam2Game3, scoreTeam2Game3: s.scoreTeam1Game3,
+      ...(swappedScorer !== null ? { lastScorer: swappedScorer } : {}),
+    });
+  }
+  async function scoringFinishMatch() {
+    if (!scoringMatch) return;
+    setScoringSaving(true);
+    const m = scoringMatch;
+    const s1 = m.scoreTeam1 || 0, s2 = m.scoreTeam2 || 0;
+    const endedIso = new Date().toISOString();
+    await handleScore(m, s1, s2, Number(scoringCockCount) || 0, m.scoreTeam1Game2 ?? undefined, m.scoreTeam2Game2 ?? undefined, m.scoreTeam1Game3 ?? undefined, m.scoreTeam2Game3 ?? undefined, m.status === "completed");
+    try {
+      await fetch(`/api/matches/${m.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", "x-pbId": JSON.parse(localStorage.getItem("user") || "{}").pbId || "" },
+        body: JSON.stringify({ notes: scoringGetTimeNotes({ endedAt: endedIso }) }),
+      });
+    } catch {}
+    setScoringConfirmFinish(false);
+    closeScoringScore();
+    setScoringSaving(false);
+  }
+  function scoringFinishGame1() {
+    if (!scoringMatch) return;
+    const notesStr = scoringGetTimeNotes({ game1Finished: true });
+    setScoringMatch({ ...scoringMatch, notes: notesStr } as unknown as ApiMatch);
+    scoringSaveToSupabase(scoringMatch.id, { notes: notesStr });
+    setScoringCurGame(2);
+  }
+  function scoringFinishGame2() {
+    if (!scoringMatch) return;
+    const notesStr = scoringGetTimeNotes({ game2Finished: true });
+    setScoringMatch({ ...scoringMatch, notes: notesStr } as unknown as ApiMatch);
+    scoringSaveToSupabase(scoringMatch.id, { notes: notesStr });
+    setScoringCurGame(3);
   }
 
   async function addFromSuggestion(team1: [string, string], team2: [string, string]) {
@@ -179,6 +414,173 @@ export default function MabarPage() {
 
   if (!schedulesLoaded || !membersLoaded || !attendancesLoaded || !matchesLoaded || !historyLoaded) return <LoadingSpinner />;
 
+  // --- VIEW: Layar Skor Penuh ---
+  if (scoringMatch) {
+    if (scoringLoading) return <LoadingSpinner />;
+    const m = scoringMatch;
+    const isTwoGame = scoringIsTwoGame(m);
+    const modeLbl = scoringModeLabel(m);
+    const maxScore = modeLbl === "1-42" ? 42 : 30;
+    const s1 = m.scoreTeam1 || 0, s2 = m.scoreTeam2 || 0;
+    const g2s1 = m.scoreTeam1Game2 || 0, g2s2 = m.scoreTeam2Game2 || 0;
+    const g3s1 = m.scoreTeam1Game3 || 0, g3s2 = m.scoreTeam2Game3 || 0;
+    const isEditing = m.status === "completed";
+    const dispS1 = isTwoGame ? (scoringCurGame === 1 ? s1 : scoringCurGame === 2 ? g2s1 : g3s1) : s1;
+    const dispS2 = isTwoGame ? (scoringCurGame === 1 ? s2 : scoringCurGame === 2 ? g2s2 : g3s2) : s2;
+    const scoreTarget = isTwoGame ? 21 : maxScore;
+    const g1Won = scoringIsGameWon(s1, s2, m);
+    const g2Won = scoringIsGameWon(g2s1, g2s2, m);
+    const g1Winner = s1 > s2 ? 1 : s2 > s1 ? 2 : null;
+    const g2Winner = g2s1 > g2s2 ? 1 : g2s2 > g2s1 ? 2 : null;
+    const splitAfterG2 = isTwoGame && scoringCurGame === 2 && g1Won && g2Won && g1Winner !== null && g2Winner !== null && g1Winner !== g2Winner;
+    const ci = (m.courtNumber || 1) - 1;
+    const color = courtColors[ci % courtColors.length];
+    function fmtDuration(sec: number) {
+      const h = Math.floor(sec / 3600), mm = Math.floor((sec % 3600) / 60), ss = sec % 60;
+      return h > 0 ? `${h}:${String(mm).padStart(2, "0")}:${String(ss).padStart(2, "0")}` : `${String(mm).padStart(2, "0")}:${String(ss).padStart(2, "0")}`;
+    }
+
+    return (
+      <>
+        <div className="relative min-h-screen bg-[var(--color-bg)]">
+          <div className="relative overflow-hidden bg-gradient-to-br from-[var(--color-primary)] to-[var(--color-primary-hover)] pb-4 pt-4">
+            <div className="pointer-events-none absolute inset-0 overflow-hidden">
+              <div className="absolute -top-16 -left-16 h-48 w-48 rounded-full bg-white/10 blur-3xl" />
+              <div className="absolute -bottom-10 -right-10 h-40 w-40 rounded-full bg-white/5 blur-2xl" />
+            </div>
+            <div className="relative mx-auto flex max-w-lg items-center justify-end gap-2 px-4">
+              <div className="flex items-center gap-2 text-sm text-white/80">
+                <span className="rounded-full bg-white/15 px-2.5 py-0.5 text-xs font-medium backdrop-blur-sm">L{m.courtNumber}</span>
+                <span className="text-white/40">·</span>
+                <span>R{m.round}</span>
+              </div>
+            </div>
+          </div>
+          <div className="relative flex min-h-[calc(100vh-64px)] items-start justify-center p-4 pt-6">
+            <div className="w-full max-w-md sm:max-w-lg">
+              <div className="rounded-2xl border border-gray-200 bg-white p-6 shadow-sm">
+
+                <div className="flex items-center justify-between mb-2">
+                  <div className="flex-1 text-right pr-4">
+                    <p className="text-lg font-bold text-gray-900 leading-tight">{getName(m.team1Player1Id)}</p>
+                    <p className="text-lg font-bold text-gray-900 leading-tight">{getName(m.team1Player2Id)}</p>
+                  </div>
+                  <div className={`text-5xl font-bold tabular-nums ${dispS1 >= scoreTarget ? "text-green-600" : color.text}`}>{dispS1}</div>
+                  <div className="flex flex-col items-center gap-1 px-3">
+                    <span className="text-xs text-gray-300 font-bold">VS</span>
+                    <button onClick={scoringSwapTeams} className="rounded-lg border border-gray-200 px-2 py-1 text-[10px] text-gray-400 hover:bg-gray-100 hover:text-gray-600" title="Tukar posisi tim">⇄</button>
+                  </div>
+                  <div className={`text-5xl font-bold tabular-nums ${dispS2 >= scoreTarget ? "text-green-600" : color.text}`}>{dispS2}</div>
+                  <div className="flex-1 text-left pl-4">
+                    <p className="text-lg font-bold text-gray-900 leading-tight">{getName(m.team2Player1Id)}</p>
+                    <p className="text-lg font-bold text-gray-900 leading-tight">{getName(m.team2Player2Id)}</p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-center gap-3 mb-6">
+                  {isTwoGame && (
+                    <div className="inline-flex items-center gap-1 rounded-full bg-gray-100 p-1">
+                      <button onClick={() => setScoringCurGame(1)} className={`rounded-full px-3 py-1 text-xs font-medium ${scoringCurGame === 1 ? "bg-white text-gray-900 shadow-sm" : "text-gray-500"}`}>
+                        Game 1{s1 > 0 || s2 > 0 ? ` (${s1}-${s2})` : ""}
+                      </button>
+                      <button onClick={() => setScoringCurGame(2)} className={`rounded-full px-3 py-1 text-xs font-medium ${scoringCurGame === 2 ? "bg-white text-gray-900 shadow-sm" : "text-gray-500"}`}>
+                        Game 2{g2s1 > 0 || g2s2 > 0 ? ` (${g2s1}-${g2s2})` : ""}
+                      </button>
+                      <button onClick={() => setScoringCurGame(3)} className={`rounded-full px-3 py-1 text-xs font-medium ${scoringCurGame === 3 ? "bg-white text-gray-900 shadow-sm" : "text-gray-500"}`}>
+                        Game 3{g3s1 > 0 || g3s2 > 0 ? ` (${g3s1}-${g3s2})` : ""}
+                      </button>
+                    </div>
+                  )}
+                  {!isTwoGame && <span className="inline-flex items-center gap-1 rounded-full bg-gray-100 px-3 py-1 text-xs font-medium text-gray-600">1 Game {modeLbl === "1-42" ? "42" : "30"}</span>}
+                  {scoringStartedAt && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-gray-100 px-3 py-1 text-xs font-medium text-gray-600">
+                      <Clock className="h-3 w-3" /> {fmtDuration(Math.floor((scoringNow - scoringStartedAt) / 1000))}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex justify-center gap-6">
+                  <div className="flex flex-col items-center gap-3">
+                    <button onClick={() => scoringAddScore(1)} className={`flex h-20 w-20 items-center justify-center rounded-2xl ${color.bg} text-4xl font-bold text-white shadow-lg hover:brightness-110 active:scale-95 transition-all`}>+</button>
+                    <button onClick={() => scoringSubtractScore(1)} className="flex h-12 w-20 items-center justify-center rounded-xl border-2 border-gray-200 text-xl font-bold text-gray-500 shadow-sm hover:border-red-300 hover:text-red-500 hover:bg-red-50 active:scale-95 transition-all">-</button>
+                  </div>
+                  <div className="flex flex-col items-center gap-3">
+                    <button onClick={() => scoringAddScore(2)} className={`flex h-20 w-20 items-center justify-center rounded-2xl ${color.bg} text-4xl font-bold text-white shadow-lg hover:brightness-110 active:scale-95 transition-all`}>+</button>
+                    <button onClick={() => scoringSubtractScore(2)} className="flex h-12 w-20 items-center justify-center rounded-xl border-2 border-gray-200 text-xl font-bold text-gray-500 shadow-sm hover:border-red-300 hover:text-red-500 hover:bg-red-50 active:scale-95 transition-all">-</button>
+                  </div>
+                </div>
+
+                <div className="mt-6 space-y-2">
+                  {isEditing ? (
+                    <button onClick={() => { setScoringFinishAsDraw(false); setScoringConfirmFinish(true); setScoringCockCount(String(m.cockCount ?? 1)); }} className={`w-full rounded-xl ${color.bg} px-6 py-3 text-sm font-semibold text-white shadow-sm hover:brightness-110`}>
+                      Simpan Perubahan
+                    </button>
+                  ) : isTwoGame && scoringCurGame === 1 && g1Won ? (
+                    <button onClick={scoringFinishGame1} className="w-full rounded-xl bg-green-600 px-6 py-3 text-sm font-semibold text-white shadow-sm hover:bg-green-700">
+                      Selesai Game 1 ({dispS1}-{dispS2}) → Lanjut Game 2
+                    </button>
+                  ) : splitAfterG2 ? (
+                    <>
+                      <button onClick={() => setScoringConfirmGame3(true)} className="w-full rounded-xl bg-green-600 px-6 py-3 text-sm font-semibold text-white shadow-sm hover:bg-green-700">
+                        Lanjut Rubber Game ({dispS1}-{dispS2}) → Game 3
+                      </button>
+                      <button onClick={() => { setScoringFinishAsDraw(true); setScoringConfirmFinish(true); setScoringCockCount("1"); }} className="w-full rounded-xl border border-gray-300 bg-white px-6 py-3 text-sm font-semibold text-gray-500 shadow-sm hover:bg-gray-50">
+                        Selesaikan Seri (Game 1 & 2 Berbeda)
+                      </button>
+                    </>
+                  ) : (
+                    <button onClick={() => { setScoringFinishAsDraw(false); setScoringConfirmFinish(true); setScoringCockCount("1"); }} className={`w-full rounded-xl ${color.bg} px-6 py-3 text-sm font-semibold text-white shadow-sm hover:brightness-110`}>
+                      Selesaikan Pertandingan
+                    </button>
+                  )}
+                  <button onClick={closeScoringScore} className="w-full rounded-xl border border-gray-200 px-6 py-2.5 text-sm font-medium text-gray-500 shadow-sm hover:bg-gray-50">
+                    Kembali
+                  </button>
+                </div>
+              </div>
+
+              {scoringConfirmFinish && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 px-4 backdrop-blur-sm" onClick={() => setScoringConfirmFinish(false)}>
+                  <div className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+                    <h3 className="text-lg font-bold text-gray-900 mb-2">{isEditing ? "Simpan Perubahan?" : scoringFinishAsDraw ? "Selesaikan Sebagai Seri?" : "Selesaikan Pertandingan?"}</h3>
+                    <p className="text-sm text-gray-600 mb-4">
+                      {scoringFinishAsDraw ? (
+                        <>Game 1: {s1} - {s2}  ·  Game 2: {g2s1} - {g2s2}<br/>Pemenang berbeda, hasil dicatat sebagai <b>Seri</b>.</>
+                      ) : isTwoGame ? `Game 1: ${s1} - ${s2}  ·  Game 2: ${g2s1} - ${g2s2}${scoringCurGame === 3 || g3s1 > 0 || g3s2 > 0 ? `  ·  Game 3: ${g3s1} - ${g3s2}` : ""}` : `Skor saat ini: ${s1} - ${s2}`}
+                    </p>
+                    <div className="mb-4 flex items-center justify-center gap-2">
+                      <span className="text-sm font-bold text-gray-700">Cock dipakai:</span>
+                      <input type="number" value={scoringCockCount} onChange={(e) => setScoringCockCount(e.target.value)} placeholder="1" className="w-16 rounded-lg border border-gray-200 px-2 py-1.5 text-center text-sm font-bold" min={0} />
+                    </div>
+                    <div className="flex gap-3 justify-end">
+                      <button onClick={() => setScoringConfirmFinish(false)} className="rounded-xl border border-gray-200 px-4 py-2 text-sm text-gray-600 hover:bg-gray-50">Batal</button>
+                      <button disabled={scoringSaving} onClick={() => scoringFinishMatch()} className="inline-flex items-center gap-2 rounded-xl bg-[var(--color-primary)] px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-[var(--color-primary-hover)] disabled:opacity-50">{scoringSaving ? <><Loader2 className="h-4 w-4 animate-spin" /> Menyimpan...</> : isEditing ? "Yakin, Simpan" : scoringFinishAsDraw ? "Yakin, Seri" : "Yakin, Selesai"}</button>
+                    </div>
+                  </div>
+                </div>
+              )}
+              {scoringConfirmGame3 && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 px-4 backdrop-blur-sm" onClick={() => setScoringConfirmGame3(false)}>
+                  <div className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+                    <h3 className="text-lg font-bold text-gray-900 mb-2">Lanjut Game ke 3?</h3>
+                    <p className="text-sm text-gray-600 mb-4">
+                      Game 1: {s1} - {s2}  ·  Game 2: {g2s1} - {g2s2}
+                      <br/>Pemenang berbeda ({s1 > s2 ? 1 : 2}-{g2s1 > g2s2 ? 1 : 2}), ada rubber game.
+                    </p>
+                    <div className="flex gap-3 justify-end">
+                      <button onClick={() => setScoringConfirmGame3(false)} className="rounded-xl border border-gray-200 px-4 py-2 text-sm text-gray-600 hover:bg-gray-50">Tidak</button>
+                      <button onClick={() => { setScoringConfirmGame3(false); scoringFinishGame2(); }} className="rounded-xl bg-green-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-green-700">Ya, Lanjut</button>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </>
+    );
+  }
+
   return (
     <div className="relative min-h-screen bg-[var(--color-bg)]">
       <div className="pointer-events-none absolute inset-0 overflow-hidden">
@@ -187,11 +589,9 @@ export default function MabarPage() {
         <div className="absolute top-1/3 right-10 h-32 w-32 rounded-full bg-[var(--color-primary)]/3 blur-2xl" />
       </div>
       <div className="relative mx-auto max-w-6xl">
-      <div className="mb-6 flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900">🏸 Mabar</h1>
-          <p className="mt-0.5 text-sm text-gray-500">{schedule ? `${schedule.title} — ${schedule.location || ""} ${schedule.startTime ? schedule.startTime.slice(0,5) : ""}` : "Tidak ada jadwal hari ini"}</p>
-        </div>
+      <div className="mb-6">
+        <h1 className="text-2xl font-bold text-gray-900">🏸 Mabar</h1>
+        <p className="mt-0.5 text-sm text-gray-500">{schedule ? `${schedule.title} — ${schedule.location || ""} ${schedule.startTime ? schedule.startTime.slice(0,5) : ""}` : "Tidak ada jadwal hari ini"}</p>
       </div>
 
       {noSchedule ? (
@@ -202,44 +602,74 @@ export default function MabarPage() {
         </div>
       ) : (
         <>
-          {/* Dashboard */}
-          <div className="mb-6 rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div className="flex-1 min-w-[200px]">
-                <h3 className="text-base font-bold text-gray-900 mb-3">📊 Dashboard</h3>
-                <div className="flex flex-wrap gap-4 text-sm">
-                  <div className="rounded-xl bg-[var(--color-bg)] px-4 py-3 min-w-[100px]">
-                    <p className="text-xs text-gray-500">Hadir</p>
-                    <p className="text-xl font-bold text-[var(--color-primary)]">{hadirIds.length}</p>
-                  </div>
-                  <div className="rounded-xl bg-gray-50 px-4 py-3 min-w-[100px]">
-                    <p className="text-xs text-gray-500">Antrian</p>
-                    <p className="text-xl font-bold text-gray-700">{draftMatches.length + liveMatches.length}</p>
-                  </div>
-                  <div className="rounded-xl bg-gray-50 px-4 py-3 min-w-[100px]">
-                    <p className="text-xs text-gray-500">Selesai</p>
-                    <p className="text-xl font-bold text-gray-700">{doneMatches.length}</p>
-                  </div>
+          {/* Dashboard - Redesigned */}
+          <div className="mb-6 rounded-2xl border border-gray-200 bg-white p-4 shadow-sm">
+            {/* Stats Row */}
+            <div className="grid grid-cols-3 gap-3 mb-4">
+              <div className="rounded-xl border border-gray-100 bg-white p-3 text-center">
+                <div className="mx-auto mb-2 flex h-10 w-10 items-center justify-center rounded-full bg-green-100">
+                  <Users className="h-5 w-5 text-green-600" />
                 </div>
+                <p className="text-xs text-gray-500">Hadir</p>
+                <p className="text-2xl font-bold text-green-600">{hadirIds.length}</p>
               </div>
-              <div className="flex items-center gap-2">
-                <label className="text-xs font-medium text-gray-500">Mode</label>
-                <select value={gameMode} onChange={(e) => saveGameMode(e.target.value)}
-                  className="rounded-xl border border-gray-200 px-3 py-2 text-xs shadow-sm focus:border-[var(--color-primary)] focus:ring-2 focus:ring-[var(--color-primary)]/10">
-                  <option value="" disabled>Pilih dulu</option>
-                  <option value="1-30">1G 30</option>
-                  <option value="1-42">1G 42</option>
-                  <option value="2-21">2G 21</option>
-                </select>
+              <div className="rounded-xl border border-gray-100 bg-white p-3 text-center">
+                <div className="mx-auto mb-2 flex h-10 w-10 items-center justify-center rounded-full bg-blue-100">
+                  <Users className="h-5 w-5 text-blue-600" />
+                </div>
+                <p className="text-xs text-gray-500">Antrian</p>
+                <p className="text-2xl font-bold text-blue-600">{draftMatches.length + liveMatches.length}</p>
               </div>
-              <div className="flex flex-col gap-2">
-                <button onClick={() => setShowAbsen(true)} className="inline-flex items-center gap-1.5 rounded-xl border border-gray-200 px-4 py-2 text-xs font-medium text-gray-700 transition-all hover:bg-gray-50">Absen</button>
-                <button onClick={() => setShowSearch(!showSearch)} className="inline-flex items-center gap-1.5 rounded-xl border border-gray-200 px-4 py-2 text-xs font-medium text-gray-700 transition-all hover:bg-gray-50"><UserPlus className="h-3.5 w-3.5" /> Tambah</button>
-                <button onClick={() => setShowStats(true)} className="inline-flex items-center gap-1.5 rounded-xl border border-gray-200 px-4 py-2 text-xs font-medium text-gray-700 transition-all hover:bg-gray-50"><BarChart3 className="h-3.5 w-3.5" /> Rotasi</button>
-                <button onClick={() => setShowReferensi(true)} className="inline-flex items-center gap-1.5 rounded-xl border border-gray-200 px-4 py-2 text-xs font-medium text-gray-700 transition-all hover:bg-gray-50"><Shuffle className="h-3.5 w-3.5" /> Referensi</button>
-                {schedule?.status !== "completed" && <button onClick={handleSelesai} className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--color-primary)] px-4 py-2 text-xs font-semibold text-white shadow-sm transition-all hover:bg-[var(--color-primary-hover)]"><Check className="h-3.5 w-3.5" /> Selesai</button>}
-                <a href="/riwayat" className="inline-flex items-center gap-1.5 rounded-xl border border-gray-200 px-4 py-2 text-xs font-medium text-gray-700 transition-all hover:bg-gray-50">Riwayat</a>
+              <div className="rounded-xl border border-gray-100 bg-white p-3 text-center">
+                <div className="mx-auto mb-2 flex h-10 w-10 items-center justify-center rounded-full bg-red-100">
+                  <Check className="h-5 w-5 text-red-600" />
+                </div>
+                <p className="text-xs text-gray-500">Selesai</p>
+                <p className="text-2xl font-bold text-red-600">{doneMatches.length}</p>
               </div>
+            </div>
+            {/* Mode Selector */}
+            <div className="mb-4 flex items-center gap-2">
+              <label className="text-xs font-medium text-gray-500">Mode</label>
+              <select value={gameMode} onChange={(e) => saveGameMode(e.target.value)}
+                className="rounded-lg border border-gray-200 px-3 py-1.5 text-xs shadow-sm focus:border-[var(--color-primary)] focus:ring-2 focus:ring-[var(--color-primary)]/10">
+                <option value="" disabled>Pilih dulu</option>
+                <option value="1-30">1G 30</option>
+                <option value="1-42">1G 42</option>
+                <option value="2-21">2G 21</option>
+              </select>
+            </div>
+
+            {/* Action Buttons Row */}
+            <div className="grid grid-cols-4 gap-2 mb-3">
+              <button onClick={() => setShowAbsen(true)} className="flex flex-col items-center gap-1 rounded-xl bg-blue-500 p-3 text-white transition-all hover:bg-blue-600">
+                <Check className="h-5 w-5" />
+                <span className="text-xs font-medium">Absen</span>
+              </button>
+              <button onClick={() => setShowSearch(!showSearch)} className="flex flex-col items-center gap-1 rounded-xl border border-gray-200 bg-white p-3 text-gray-700 transition-all hover:bg-gray-50">
+                <UserPlus className="h-5 w-5" />
+                <span className="text-xs font-medium">Tambah</span>
+              </button>
+              <button onClick={() => setShowStats(true)} className="flex flex-col items-center gap-1 rounded-xl border border-gray-200 bg-white p-3 text-gray-700 transition-all hover:bg-gray-50">
+                <Shuffle className="h-5 w-5" />
+                <span className="text-xs font-medium">Rotasi</span>
+              </button>
+              <button onClick={() => setShowReferensi(true)} className="flex flex-col items-center gap-1 rounded-xl border border-gray-200 bg-white p-3 text-gray-700 transition-all hover:bg-gray-50">
+                <ListChecks className="h-5 w-5" />
+                <span className="text-xs font-medium">Referensi</span>
+              </button>
+            </div>
+
+            {/* Bottom Action Buttons */}
+            <div className="grid grid-cols-2 gap-2">
+              {schedule?.status !== "completed" && (
+                <button onClick={handleSelesai} className="flex items-center justify-center gap-1.5 rounded-xl bg-[var(--color-primary)] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-all hover:bg-[var(--color-primary-hover)]">
+                  <Check className="h-4 w-4" /> Selesai
+                </button>
+              )}
+              <a href="/riwayat" className="flex items-center justify-center gap-1.5 rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 transition-all hover:bg-gray-50">
+                <Clock className="h-4 w-4" /> Riwayat
+              </a>
             </div>
 
             {showSearch && (
@@ -347,7 +777,7 @@ export default function MabarPage() {
                     [...cMatches]
                       .sort((a, b) => a.round - b.round)
                       .map((m, mi) => (
-                        <MatchCard key={m.id} match={m} getName={getName} isActive={mi === 0} onScore={(s1, s2, cc, s1g2, s2g2, s1g3, s2g3) => handleScore(m.id, s1, s2, cc, s1g2, s2g2, s1g3, s2g3)} onFinish={() => handleFinish(m.id)} onDelete={() => removeMatch(m.id)} onEdit={() => { setEditMatch(m); setShowCreate(true); }} />
+                        <MatchCard key={m.id} match={m} getName={getName} isActive={mi === 0} scoringLocked={scoringByCourt[ci] !== null && scoringByCourt[ci] !== m.id} onOpenScore={() => openScoringScore(m)} onFinish={() => handleFinish(m.id)} onDelete={() => removeMatch(m.id)} onEdit={() => { setEditMatch(m); setShowCreate(true); }} />
                       ))
                   )}
                 </div>
@@ -394,8 +824,7 @@ export default function MabarPage() {
           members={members}
           attendances={atts}
           selId={selId}
-          addAtt={addAtt}
-          updateAtt={updateAtt}
+          batchAtt={batchAtt}
           onClose={() => setShowAbsen(false)}
         />
       )}
@@ -414,26 +843,13 @@ export default function MabarPage() {
   );
 }
 
-function MatchCard({ match, getName, isActive, onScore, onDelete, onFinish, onEdit }: {
-  match: ApiMatch; getName: (id: string) => string; isActive?: boolean; onScore: (s1: number, s2: number, cockCount: number, s1g2?: number, s2g2?: number, s1g3?: number, s2g3?: number) => void; onDelete: () => void; onFinish: () => void; onEdit: () => void;
+function MatchCard({ match, getName, isActive, onOpenScore, onDelete, onFinish, onEdit, scoringLocked }: {
+  match: ApiMatch; getName: (id: string) => string; isActive?: boolean; onOpenScore: () => void; onDelete: () => void; onFinish: () => void; onEdit: () => void; scoringLocked?: boolean;
 }) {
-  const [s1, setS1] = useState(match.scoreTeam1 !== null ? String(match.scoreTeam1) : "");
-  const [s2, setS2] = useState(match.scoreTeam2 !== null ? String(match.scoreTeam2) : "");
-  const [s1g2, setS1g2] = useState(match.scoreTeam1Game2 !== null ? String(match.scoreTeam1Game2) : "");
-  const [s2g2, setS2g2] = useState(match.scoreTeam2Game2 !== null ? String(match.scoreTeam2Game2) : "");
-  const [s1g3, setS1g3] = useState(match.scoreTeam1Game3 !== null ? String(match.scoreTeam1Game3) : "");
-  const [s2g3, setS2g3] = useState(match.scoreTeam2Game3 !== null ? String(match.scoreTeam2Game3) : "");
-  const [cockCount, setCockCount] = useState(match.cockCount !== null ? String(match.cockCount) : "1");
-  const [showScore, setShowScore] = useState(false);
   const team1Won = match.winnerTeam === 1; const team2Won = match.winnerTeam === 2;
   const isTwoGames = match.totalGames === 2;
   const modeLabel: Record<string, string> = { "1-30": "1G 30", "1-42": "1G 42", "2-21": "2G 21" };
   const gameMode = match.notes && modeLabel[match.notes] ? match.notes : (isTwoGames ? "2-21" : "1-30");
-  const n = (v: string) => Number(v) || 0;
-  const g1Filled = s1 !== "" && s2 !== "";
-  const g2Filled = s1g2 !== "" && s2g2 !== "";
-  const g3Filled = s1g3 !== "" && s2g3 !== "";
-  const canSave = isTwoGames ? (g1Filled && g2Filled && ((s1g3 === "" && s2g3 === "") || g3Filled)) : g1Filled;
   const hasG3 = (match.scoreTeam1Game3 || 0) > 0 || (match.scoreTeam2Game3 || 0) > 0;
 
   return (
@@ -451,7 +867,7 @@ function MatchCard({ match, getName, isActive, onScore, onDelete, onFinish, onEd
             {(match.scoreTeam1 || 0) === 0 && (match.scoreTeam2 || 0) === 0 && (
               <button onClick={onEdit} className="rounded-lg border border-gray-200 px-2.5 py-1 text-[10px] font-medium hover:bg-gray-50">Edit Pemain</button>
             )}
-            <button onClick={() => setShowScore(!showScore)} className="rounded-lg border border-gray-200 px-2.5 py-1 text-[10px] font-medium hover:bg-gray-50">Input Skor</button>
+            <button onClick={onOpenScore} disabled={scoringLocked} title={scoringLocked ? "Match lain di lapangan ini sedang di-input skor" : undefined} className="rounded-lg border border-gray-200 px-2.5 py-1 text-[10px] font-medium hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50">Input Skor</button>
             <button onClick={onFinish} className="rounded-lg bg-green-100 px-2.5 py-1 text-[10px] font-medium text-green-700 hover:bg-green-200">Selesai</button>
           </div>
         )}
@@ -477,45 +893,13 @@ function MatchCard({ match, getName, isActive, onScore, onDelete, onFinish, onEd
           {team2Won && <span className="mt-0.5 inline-block rounded-full bg-[var(--color-primary)] px-2 py-0.5 text-[10px] font-bold text-white">MENANG</span>}
         </div>
       </div>
-      {showScore && (
-        <div className="mt-2 space-y-2 rounded-lg bg-[var(--color-primary-light)] p-3">
-          <div className="flex items-center justify-center gap-2">
-            <input type="number" value={s1} onChange={(e) => setS1(e.target.value)} placeholder="0" className="w-14 rounded-lg border border-gray-200 px-2 py-1.5 text-center text-sm font-bold" min={0} />
-            <span className="text-xs font-bold text-gray-400">G1</span>
-            <input type="number" value={s2} onChange={(e) => setS2(e.target.value)} placeholder="0" className="w-14 rounded-lg border border-gray-200 px-2 py-1.5 text-center text-sm font-bold" min={0} />
-          </div>
-          {isTwoGames && (
-            <div className="flex items-center justify-center gap-2">
-              <input type="number" value={s1g2} onChange={(e) => setS1g2(e.target.value)} placeholder="0" className="w-14 rounded-lg border border-gray-200 px-2 py-1.5 text-center text-sm font-bold" min={0} />
-              <span className="text-xs font-bold text-gray-400">G2</span>
-              <input type="number" value={s2g2} onChange={(e) => setS2g2(e.target.value)} placeholder="0" className="w-14 rounded-lg border border-gray-200 px-2 py-1.5 text-center text-sm font-bold" min={0} />
-            </div>
-          )}
-          {isTwoGames && (
-            <div className="flex items-center justify-center gap-2">
-              <input type="number" value={s1g3} onChange={(e) => setS1g3(e.target.value)} placeholder="0" className="w-14 rounded-lg border border-gray-200 px-2 py-1.5 text-center text-sm font-bold" min={0} />
-              <span className="text-xs font-bold text-gray-400">G3</span>
-              <input type="number" value={s2g3} onChange={(e) => setS2g3(e.target.value)} placeholder="0" className="w-14 rounded-lg border border-gray-200 px-2 py-1.5 text-center text-sm font-bold" min={0} />
-            </div>
-          )}
-          <div className="flex items-center justify-center gap-2">
-            <span className="text-xs font-bold text-black">Cock</span>
-            <input type="number" value={cockCount} onChange={(e) => setCockCount(e.target.value)} placeholder="1" className="w-14 rounded-lg border border-gray-200 px-2 py-1.5 text-center text-sm font-bold" min={0} />
-          </div>
-          <div className="flex justify-center gap-2">
-            <button disabled={!canSave} onClick={() => { setShowScore(false); onScore(n(s1), n(s2), n(cockCount), isTwoGames ? n(s1g2) : undefined, isTwoGames ? n(s2g2) : undefined, isTwoGames && g3Filled ? n(s1g3) : undefined, isTwoGames && g3Filled ? n(s2g3) : undefined); }} className="rounded-lg bg-[var(--color-primary)] px-4 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-[var(--color-primary-hover)] disabled:opacity-50">Simpan</button>
-            <button onClick={() => setShowScore(false)} className="rounded-lg border border-gray-200 px-4 py-1.5 text-xs font-medium text-gray-600 hover:bg-gray-50">Batal</button>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
 
-function AttendanceModal({ members, attendances: atts, selId, addAtt, updateAtt, onClose }: {
+function AttendanceModal({ members, attendances: atts, selId, batchAtt, onClose }: {
   members: ApiMember[]; attendances: ApiAttendance[]; selId: string;
-  addAtt: (d: Record<string, unknown>) => Promise<ApiAttendance>;
-  updateAtt: (id: string, d: Record<string, unknown>) => Promise<ApiAttendance>;
+  batchAtt: (d: Record<string, unknown>) => Promise<ApiAttendance[]>;
   onClose: () => void;
 }) {
   const { toast } = useToast();
@@ -563,20 +947,22 @@ function AttendanceModal({ members, attendances: atts, selId, addAtt, updateAtt,
   async function handleSave() {
     setSaving(true);
     try {
-      const ops: Promise<unknown>[] = [];
+      const changes: { memberId: string; status: string }[] = [];
       for (const att of atts) {
         if (selected.has(att.memberId)) {
-          if (att.status !== "hadir") ops.push(updateAtt(att.id, { status: "hadir" }));
+          if (att.status !== "hadir") changes.push({ memberId: att.memberId, status: "hadir" });
         } else {
-          if (att.status === "hadir") ops.push(updateAtt(att.id, { status: "undangan" }));
+          if (att.status === "hadir") changes.push({ memberId: att.memberId, status: "undangan" });
         }
       }
       for (const memberId of selected) {
         if (!atts.find((a) => a.memberId === memberId)) {
-          ops.push(addAtt({ scheduleId: selId, memberId, status: "hadir" }));
+          changes.push({ memberId, status: "hadir" });
         }
       }
-      await Promise.all(ops);
+      if (changes.length > 0) {
+        await batchAtt({ scheduleId: selId, attendances: changes });
+      }
       touchedRef.current.clear();
       toast("success", "Absensi berhasil disimpan");
       onClose();
@@ -728,8 +1114,10 @@ function PlayerSelect({ players, selectedId, onSelect, placeholder, playerMatchC
 function CreateMatchForm({ hadir, pairMode, onPairMode, classes, editMatch, gameMode, playerMatchCounts, onSubmit, onClose }: {
   hadir: ApiMember[]; pairMode: "all" | string; onPairMode: (v: "all" | string) => void; classes: string[];
   editMatch: ApiMatch | null; gameMode: string; playerMatchCounts: Map<string, number>;
-  onSubmit: (d: { team1: [string, string]; team2: [string, string]; totalGames: number; notes?: string }) => void; onClose: () => void;
+  onSubmit: (d: { team1: [string, string]; team2: [string, string]; totalGames: number; notes?: string }) => Promise<void>; onClose: () => void;
 }) {
+  const { toast } = useToast();
+  const [saving, setSaving] = useState(false);
   const totalGames = gameMode.startsWith("2") ? 2 : 1;
   const [team1, setTeam1] = useState<[string | null, string | null]>([editMatch?.team1Player1Id || null, editMatch?.team1Player2Id || null]);
   const [team2, setTeam2] = useState<[string | null, string | null]>([editMatch?.team2Player1Id || null, editMatch?.team2Player2Id || null]);
@@ -778,7 +1166,19 @@ function CreateMatchForm({ hadir, pairMode, onPairMode, classes, editMatch, game
           <h2 className="text-lg font-bold text-gray-900">{editMatch ? "Edit Pertandingan" : "Draft Pertandingan"}</h2>
           <button onClick={onClose} className="rounded-lg p-1.5 text-gray-400 hover:bg-gray-100"><XIcon className="h-5 w-5" /></button>
         </div>
-        <form onSubmit={(e) => { e.preventDefault(); if (team1[0] && team1[1] && team2[0] && team2[1]) onSubmit({ team1: [team1[0]!, team1[1]!], team2: [team2[0]!, team2[1]!], totalGames, notes: gameMode }); }} className="space-y-4 p-6">
+        <form onSubmit={async (e) => {
+          e.preventDefault();
+          if (!team1[0] || !team1[1] || !team2[0] || !team2[1] || saving) return;
+          setSaving(true);
+          try {
+            await onSubmit({ team1: [team1[0]!, team1[1]!], team2: [team2[0]!, team2[1]!], totalGames, notes: gameMode });
+            toast("success", "Draft berhasil disimpan");
+            onClose();
+          } catch {
+            toast("error", "Gagal menyimpan draft");
+            setSaving(false);
+          }
+        }} className="space-y-4 p-6">
           {/* Pair Mode */}
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1.5">Mode Pairing</label>
@@ -809,7 +1209,7 @@ function CreateMatchForm({ hadir, pairMode, onPairMode, classes, editMatch, game
 
           <div className="flex justify-end gap-3 pt-2 pb-2">
             <button type="button" onClick={onClose} className="rounded-xl border border-gray-200 px-5 py-2.5 text-sm font-medium text-gray-600 hover:bg-gray-50">Batal</button>
-            <button type="submit" disabled={!team1[0] || !team1[1] || !team2[0] || !team2[1]} className="rounded-xl bg-[var(--color-primary)] px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-[var(--color-primary-hover)] disabled:opacity-50">{editMatch ? "Simpan" : "Buat Draft"}</button>
+            <button type="submit" disabled={!team1[0] || !team1[1] || !team2[0] || !team2[1] || saving} className="rounded-xl bg-[var(--color-primary)] px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-[var(--color-primary-hover)] disabled:opacity-50">{saving ? "Menyimpan..." : editMatch ? "Simpan" : "Buat Draft"}</button>
           </div>
         </form>
       </div>

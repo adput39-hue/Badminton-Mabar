@@ -82,7 +82,7 @@ export default function QrAbsenPage() {
   }
 
   return (
-    <div className="mx-auto max-w-md px-4 py-6">
+      <div className="mx-auto max-w-md px-4 py-6">
       <div className="mb-5 text-center">
         <h1 className="text-lg font-bold text-gray-900">QR Absen Mabar</h1>
         <p className="mt-1 text-xs text-gray-500">Scan untuk absen hadir di jadwal mabar hari ini. Satu QR per PB — pajang di ruangan.</p>

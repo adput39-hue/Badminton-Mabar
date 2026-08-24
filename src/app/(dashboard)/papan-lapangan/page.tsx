@@ -3,9 +3,10 @@
 import { useMemo } from "react";
 import { useApi } from "@/lib/api-store";
 import type { ApiMatch, ApiSchedule, ApiMember } from "@/lib/api-types";
-import { Clock, Radio, Timer, Star } from "lucide-react";
+import { Clock, Radio, Timer, Star, Grid3X3 } from "lucide-react";
 import CourtIcon from "@/components/court-icon";
 import { LoadingSpinner } from "@/components/loading-spinner";
+import { PageHeader } from "@/components/page-header";
 import { toDateOnly, todayDateOnly } from "@/lib/utils";
 
 const courtColors = [
@@ -40,7 +41,11 @@ export default function PapanLapanganPage() {
 
   return (
     <div className="relative min-h-screen bg-[var(--color-bg)]">
-      <div className="relative overflow-hidden bg-gradient-to-br from-[var(--color-primary)] to-[var(--color-primary-hover)] pb-6 pt-4 sm:pb-8 sm:pt-6">
+      <div className="md:hidden">
+        <PageHeader icon={Grid3X3} title="Papan Lapangan" subtitle={schedule ? `${schedule.title} — ${schedule.location || ""}` : "Tidak ada jadwal hari ini"} />
+      </div>
+
+      <div className="hidden md:block relative overflow-hidden bg-gradient-to-br from-[var(--color-primary)] to-[var(--color-primary-hover)] pb-6 pt-4 sm:pb-8 sm:pt-6">
         <div className="pointer-events-none absolute inset-0 overflow-hidden">
           <div className="absolute -top-16 -left-16 h-48 w-48 rounded-full bg-white/10 blur-3xl" />
           <div className="absolute -bottom-10 -right-10 h-40 w-40 rounded-full bg-white/5 blur-2xl" />

@@ -34,7 +34,7 @@ function RacketIcon({ className = "" }: { className?: string }) {
 }
 
 export default function HasilAkhirPage() {
-  const { schedules, members, loaded } = useControlData(60000);
+  const { schedules, members, loaded } = useControlData(0);
   const [matches, setMatches] = useState<ApiMatch[]>([]);
   const matchesLoadedRef = useRef(false);
   const liveScoresRef = useRef<Record<string, Record<string, unknown>>>({});
@@ -299,7 +299,7 @@ export default function HasilAkhirPage() {
                         return strong ? "border-green-300 bg-green-50 text-green-700" : "border-green-200 bg-green-50/50 text-green-600";
                       };
                       return (
-                        <div key={m.id} className={`relative rounded-xl border bg-white p-2 shadow-sm sm:p-2.5 ${hasCourt ? (color.border || "border-gray-200") : "border-gray-200"}`}>
+                        <div key={m.id} className={`relative overflow-hidden rounded-xl border bg-white p-2 shadow-sm sm:p-2.5 ${hasCourt ? (color.border || "border-gray-200") : "border-gray-200"}`}>
                           <div className="mb-1.5 flex items-center justify-between">
                             <span className="flex items-center gap-1 text-[9px] font-bold text-gray-700 sm:text-[10px]">
                               {hasCourt ? (
@@ -311,7 +311,7 @@ export default function HasilAkhirPage() {
                             </span>
                             <span className="text-[8px] text-gray-400 sm:text-[9px]">R{m.round}</span>
                           </div>
-                          <div style={{ display: "grid", gridTemplateColumns: `1fr repeat(${gameCols}, min-content)`, gap: "0.25rem 0.25rem", alignItems: "center" }}>
+                          <div style={{ display: "grid", gridTemplateColumns: `minmax(0, 1fr) repeat(${gameCols}, min-content)`, gap: "0.25rem 0.25rem", alignItems: "center" }}>
                             <div className="text-[9px] font-semibold uppercase tracking-wider whitespace-nowrap text-gray-400 sm:text-[10px]">PASANGAN</div>
                             <div className="text-center text-[9px] font-semibold uppercase tracking-wider whitespace-nowrap text-gray-400 sm:text-[10px]">GAME 1</div>
                             {isTwoGame && <div className="text-center text-[9px] font-semibold uppercase tracking-wider whitespace-nowrap text-gray-400 sm:text-[10px]">GAME 2</div>}

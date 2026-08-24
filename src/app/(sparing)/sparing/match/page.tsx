@@ -2,11 +2,11 @@
 
 import { useState, useMemo, useEffect, useRef } from "react";
 import { useControlData } from "@/lib/api-store";
-import { writeLiveScore, readLiveScore } from "@/lib/firebase";
+import { writeLiveScore, readLiveScore, listenAllLiveScores, isFirebaseConfigured } from "@/lib/firebase";
 import { useWakeLock } from "@/lib/use-wake-lock";
 import type { ApiMatch, ApiSchedule, ApiMember, ApiTournament, ApiTeam } from "@/lib/api-types";
 import { createPortal } from "react-dom";
-import { Swords, Plus, X, ChevronLeft, Play, Trophy, Clock, Radio, Timer, Star, Loader2, ImageIcon } from "lucide-react";
+import { Swords, Plus, X, ChevronLeft, Play, Trophy, Clock, Radio, Timer, Star, Loader2, ImageIcon, RefreshCw } from "lucide-react";
 import CourtIcon from "@/components/court-icon";
 import { LoadingSpinner } from "@/components/loading-spinner";
 import { MatchCardModal } from "@/components/match-card-modal";
@@ -26,6 +26,12 @@ export default function SparingMatchPage() {
   const schedulesLoaded = loaded, membersLoaded = loaded, matchesLoaded = loaded;
   const [matches, setMatches] = useState<ApiMatch[]>([]);
   useEffect(() => { setMatches(controlMatches); }, [controlMatches]);
+  const matchesMetaRef = useRef<Record<string, { courtNumber: number | null; status: string }>>({});
+  useEffect(() => {
+    const next: Record<string, { courtNumber: number | null; status: string }> = {};
+    matches.forEach((m) => { next[m.id] = { courtNumber: m.courtNumber ?? null, status: m.status }; });
+    matchesMetaRef.current = next;
+  }, [matches]);
   async function updateMatch(id: string, data: Record<string, unknown>) {
     const pbId = JSON.parse(localStorage.getItem("user") || "{}").pbId || "";
     const res = await fetch(`/api/matches/${id}`, {
@@ -46,6 +52,7 @@ export default function SparingMatchPage() {
   const [selRound, setSelRound] = useState(1);
   const [selAssignMatch, setSelAssignMatch] = useState("");
   const [activeMatch, setActiveMatch] = useState<ApiMatch | null>(null);
+  const [activeCourtMatchId, setActiveCourtMatchId] = useState<string | null>(null);
   const [loadingMatch, setLoadingMatch] = useState(false);
   const [showConfirmFinish, setShowConfirmFinish] = useState(false);
   const [finishAsDraw, setFinishAsDraw] = useState(false);
@@ -62,17 +69,41 @@ export default function SparingMatchPage() {
   const [pbColor, setPbColor] = useState<string | null>(null);
   const [cardMatch, setCardMatch] = useState<ApiMatch | null>(null);
   const [editPlayersFor, setEditPlayersFor] = useState<ApiMatch | null>(null);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [firstDataLoaded, setFirstDataLoaded] = useState(false);
   useEffect(() => {
     if (schedulesLoaded && membersLoaded && matchesLoaded) setFirstDataLoaded(true);
   }, [schedulesLoaded, membersLoaded, matchesLoaded]);
 
+  const liveScoresRef = useRef<Record<string, Record<string, unknown>>>({});
+  useEffect(() => {
+    if (!isFirebaseConfigured()) return;
+    const unsub = listenAllLiveScores((scores) => { liveScoresRef.current = scores; });
+    return () => { if (unsub) unsub(); };
+  }, []);
+
   useEffect(() => {
     try {
-      const tid = new URLSearchParams(window.location.search).get("tournamentId");
+      const params = new URLSearchParams(window.location.search);
+      const tid = params.get("tournamentId") || (params.get("mode") === "tournament" ? params.get("id") : "");
       if (tid) setSelTournamentId(tid);
+      if (params.get("mode") === "sparing" && params.get("id")) setSelSparingId(params.get("id")!);
+      if (params.get("mode") === "mabar" && params.get("id")) setSelMabarId(params.get("id")!);
+      if (params.get("court") !== null) setSelCourt(Number(params.get("court")));
+      if (params.get("round") !== null) setSelRound(Number(params.get("round")));
     } catch {}
   }, []);
+
+  useEffect(() => {
+    const params = new URLSearchParams();
+    if (selSparingId) { params.set("mode", "sparing"); params.set("id", selSparingId); }
+    else if (selTournamentId) { params.set("mode", "tournament"); params.set("id", selTournamentId); }
+    else if (selMabarId) { params.set("mode", "mabar"); params.set("id", selMabarId); }
+    if (selCourt !== null) params.set("court", String(selCourt));
+    if (selRound > 1) params.set("round", String(selRound));
+    const qs = params.toString();
+    history.replaceState(null, "", qs ? `?${qs}` : window.location.pathname);
+  }, [selSparingId, selTournamentId, selMabarId, selCourt, selRound]);
 
   useEffect(() => {
     try {
@@ -138,18 +169,68 @@ export default function SparingMatchPage() {
     return () => clearInterval(id);
   }, [startedAt]);
 
-  // Track current view for browser back button
-  const viewRef = useRef({ selSparingId, selTournamentId, selMabarId, selCourt, activeMatch });
-  useEffect(() => { viewRef.current = { selSparingId, selTournamentId, selMabarId, selCourt, activeMatch }; });
+  // Auto-refresh saat ada match baru/di-assign ke lapangan (mis. draft dari Mabar)
+  useEffect(() => {
+    const pbId = JSON.parse(localStorage.getItem("user") || "{}").pbId || "";
+    const es = new EventSource(`/api/matches/stream${pbId ? `?pbId=${pbId}` : ""}`);
+    let debounce: ReturnType<typeof setTimeout> | null = null;
+    const scheduleRefresh = () => {
+      if (debounce) clearTimeout(debounce);
+      debounce = setTimeout(() => refreshControl(), 150);
+    };
+    es.onmessage = (e) => {
+      try {
+        const msg = JSON.parse(e.data);
+        const type = msg?.type;
+        if (type === "match-created") { scheduleRefresh(); return; }
+        if (type === "match-updated") {
+          const id = msg?.match?.id as string | undefined;
+          if (!id) return;
+          const old = matchesMetaRef.current[id];
+          const newMeta = { courtNumber: (msg?.match?.courtNumber ?? null) as number | null, status: (msg?.match?.status as string) ?? "scheduled" };
+          if (old === undefined || old.courtNumber !== newMeta.courtNumber || old.status !== newMeta.status) scheduleRefresh();
+          return;
+        }
+        if (type === "match-deleted") { scheduleRefresh(); return; }
+      } catch { scheduleRefresh(); }
+    };
+    return () => { es.close(); if (debounce) clearTimeout(debounce); };
+  }, [refreshControl]);
+
+  function buildUrl(opts: { sparing?: string; tournament?: string; mabar?: string; court?: number | null; round?: number }) {
+    const params = new URLSearchParams();
+    const mode = opts.sparing ? "sparing" : opts.tournament ? "tournament" : opts.mabar ? "mabar" : null;
+    const id = opts.sparing || opts.tournament || opts.mabar || null;
+    if (mode && id) { params.set("mode", mode); params.set("id", id); }
+    if (opts.court !== undefined && opts.court !== null) params.set("court", String(opts.court));
+    if (opts.round !== undefined && opts.round > 1) params.set("round", String(opts.round));
+    const qs = params.toString();
+    return qs ? `?${qs}` : window.location.pathname;
+  }
+
+  function buildUrlWithCourt(court: number) {
+    if (selSparingId) return buildUrl({ sparing: selSparingId, court, round: selRound });
+    if (selTournamentId) return buildUrl({ tournament: selTournamentId, court, round: selRound });
+    if (selMabarId) return buildUrl({ mabar: selMabarId, court, round: selRound });
+    return buildUrl({ court, round: selRound });
+  }
 
   useEffect(() => {
     const handlePop = () => {
-      const v = viewRef.current;
-      if (v.activeMatch) { setActiveMatch(null); return; }
-      if (v.selCourt !== null) { setSelCourt(null); return; }
-      if (v.selSparingId) { setSelSparingId(null); return; }
-      if (v.selTournamentId) { setSelTournamentId(null); return; }
-      if (v.selMabarId) { setSelMabarId(null); return; }
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const mode = params.get("mode");
+        const id = params.get("id");
+        const court = params.get("court");
+        const round = params.get("round");
+        setSelSparingId(mode === "sparing" && id ? id : null);
+        setSelTournamentId(mode === "tournament" && id ? id : null);
+        setSelMabarId(mode === "mabar" && id ? id : null);
+        setSelCourt(court !== null ? Number(court) : null);
+        setSelRound(round !== null ? Number(round) : 1);
+        setActiveMatch(null);
+        setActiveCourtMatchId(null);
+      } catch {}
     };
     window.addEventListener("popstate", handlePop);
     return () => window.removeEventListener("popstate", handlePop);
@@ -259,7 +340,7 @@ export default function SparingMatchPage() {
   }, [matches, selSparingId, isTournamentMode, tournamentSchedIdsList, isMabarMode, selMabarId]);
 
   const courtMatches = useMemo(() =>
-    selCourt !== null ? sparingMatches.filter((m) => m.courtNumber === selCourt && (isMabarMode || m.round === selRound)) : [],
+    selCourt !== null ? sparingMatches.filter((m) => m.courtNumber === selCourt && (isMabarMode || m.round === selRound)).sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()) : [],
   [sparingMatches, selCourt, selRound, isMabarMode]);
 
   const unassignedMatches = useMemo(() =>
@@ -310,6 +391,7 @@ export default function SparingMatchPage() {
       courtNumber: activeMatch?.courtNumber ?? null,
       ...data,
     } as { scoreTeam1?: number; scoreTeam2?: number; scoreTeam1Game2?: number; scoreTeam2Game2?: number; scoreTeam1Game3?: number; scoreTeam2Game3?: number; status?: string; winnerTeam?: number | null });
+    saveToSupabase(id, data);
   }
 
   function saveToSupabase(id: string, data: Record<string, unknown>) {
@@ -336,8 +418,16 @@ export default function SparingMatchPage() {
   }
 
   function openMatchScore(m: ApiMatch) {
-    history.pushState(null, "");
+    history.pushState({ __score: true }, "", buildUrlWithCourt(m.courtNumber ?? 0));
+    setActiveCourtMatchId(m.id);
     setActiveMatch(m);
+    const courtNo = m.courtNumber ?? 0;
+    sparingMatches.forEach((x) => {
+      if (x.id !== m.id && x.courtNumber === courtNo && x.status !== "completed") {
+        writeLiveScore(x.id, { isActive: false });
+      }
+    });
+    writeLiveScore(m.id, { isActive: m.status !== "completed" });
     setLoadingMatch(true);
     if (m.status === "completed") { setLoadingMatch(false); return; }
     readLiveScore(m.id).then((live) => {
@@ -472,7 +562,7 @@ export default function SparingMatchPage() {
     } else {
       winner = s1 > s2 ? 1 : s2 > s1 ? 2 : null;
     }
-    const fbData: Record<string, unknown> = { status: "completed", winnerTeam: winner, cockCount: Number(cockCount) || 0 };
+    const fbData: Record<string, unknown> = { status: "completed", winnerTeam: winner, cockCount: Number(cockCount) || 0, isActive: false };
     fbData.scoreTeam1Game2 = activeMatch.scoreTeam1Game2 ?? null;
     fbData.scoreTeam2Game2 = activeMatch.scoreTeam2Game2 ?? null;
     fbData.scoreTeam1Game3 = activeMatch.scoreTeam1Game3 ?? null;
@@ -498,7 +588,12 @@ export default function SparingMatchPage() {
     } catch {}
     setShowConfirmFinish(false);
     setActiveMatch(null);
+    setActiveCourtMatchId((p) => p === activeMatch?.id ? null : p);
     setSaving(false);
+    if (window.history.state && (window.history.state as { __score?: boolean })?.__score) {
+      window.history.back();
+    }
+    refreshControl();
   }
 
   function isGameWon(s1: number, s2: number): boolean {
@@ -539,9 +634,9 @@ export default function SparingMatchPage() {
           sparings={sparings}
           mabarSchedules={mabarSchedules}
           pbName={pbName}
-          onSelectSparing={(id) => { const s = sparings.find(sp => sp.id === id); if (s?.status === "completed") { setCompletedSparingName(s.sparingOpponent || "Sparing"); setShowCompletedPopup(true); } else { history.pushState(null, ""); setSelSparingId(id); } }}
-          onSelectTournament={(id) => { history.pushState(null, ""); setSelTournamentId(id); }}
-          onSelectMabar={(id) => { history.pushState(null, ""); setSelMabarId(id); }}
+          onSelectSparing={(id) => { const s = sparings.find(sp => sp.id === id); if (s?.status === "completed") { setCompletedSparingName(s.sparingOpponent || "Sparing"); setShowCompletedPopup(true); } else { history.pushState(null, "", buildUrl({ sparing: id })); setSelSparingId(id); } }}
+          onSelectTournament={(id) => { history.pushState(null, "", buildUrl({ tournament: id })); setSelTournamentId(id); }}
+          onSelectMabar={(id) => { history.pushState(null, "", buildUrl({ mabar: id })); setSelMabarId(id); }}
         />
         {showCompletedPopup && <CompletedSparingModal name={completedSparingName} onClose={() => setShowCompletedPopup(false)} />}
       </>
@@ -736,6 +831,13 @@ export default function SparingMatchPage() {
             <h1 className="text-xl font-bold text-white sm:text-2xl">Belum Assign</h1>
             <p className="mt-1 text-sm font-medium text-white/70">{unassignedMatches.length} pertandingan belum memiliki lapangan</p>
           </div>
+          <div className="relative mt-3 px-4 sm:px-6">
+            <button onClick={() => refreshControl()} title="Refresh data"
+              className="flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1.5 text-xs font-semibold text-white shadow-sm backdrop-blur-sm transition-colors hover:bg-white/25">
+              <RefreshCw className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Refresh</span>
+            </button>
+          </div>
         </div>
         <div className="relative mx-auto max-w-6xl px-4 py-4 sm:px-6 sm:py-6">
           {unassignedMatches.length === 0 ? (
@@ -799,6 +901,11 @@ export default function SparingMatchPage() {
                   <span>{courtMatches.length} pertandingan</span>
                 </div>
               </div>
+              <button onClick={async () => { setIsRefreshing(true); try { await refreshControl(); } finally { setIsRefreshing(false); } }} title="Refresh data"
+                className="flex shrink-0 items-center gap-1.5 rounded-full bg-white/15 px-3 py-1.5 text-xs font-semibold text-white shadow-sm backdrop-blur-sm transition-colors hover:bg-white/25 disabled:opacity-60">
+                <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? "animate-spin" : ""}`} />
+                <span className="hidden sm:inline">{isRefreshing ? "Menyegarkan..." : "Refresh"}</span>
+              </button>
             </div>
           </div>
         </div>
@@ -839,11 +946,13 @@ export default function SparingMatchPage() {
             <div className="space-y-3">
               {courtMatches.map((m, i) => {
                 const isCompleted = m.status === "completed";
+                const isBeingScored = !isCompleted && (liveScoresRef.current[m.id]?.isActive === true || activeCourtMatchId === m.id);
+                const anotherActive = courtMatches.some((x) => x.id !== m.id && x.status !== "completed" && liveScoresRef.current[x.id]?.isActive === true);
                 const matchColor = courtColors[(selCourt - 1 + i) % courtColors.length];
+                const btnDisabled = !isBeingScored && (activeCourtMatchId !== null || anotherActive);
                 return (
                   <div key={m.id}
-                    className={`rounded-2xl border bg-white p-5 shadow-sm transition-all ${isCompleted ? "border-gray-200" : "border-gray-200 hover:shadow-md"} ${!isCompleted ? "cursor-pointer hover:border-[var(--color-primary)]" : ""}`}
-                    onClick={() => { if (isCompleted) return; openMatchScore(m); }}>
+                    className={`rounded-2xl border bg-white p-5 shadow-sm transition-all ${isCompleted ? "border-gray-200" : "border-gray-200 hover:shadow-md"} ${isBeingScored ? "border-[var(--color-primary)] border-2 shadow-md" : ""}`}>
                     <div className="flex items-start justify-between mb-2">
                       <div className="flex items-center gap-2">
                         <div className={`flex h-8 w-8 items-center justify-center rounded-lg ${matchColor.bg}`}>
@@ -856,9 +965,13 @@ export default function SparingMatchPage() {
                           <span className="inline-flex items-center gap-1 rounded-full bg-gray-100 px-2.5 py-0.5 text-[10px] font-medium text-gray-600">
                             <Trophy className="h-3 w-3" /> Selesai
                           </span>
-                        ) : (
+                        ) : isBeingScored ? (
                           <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${matchColor.liveBadge}`}>
                             <Radio className="h-2.5 w-2.5" /> LIVE
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-gray-100 px-2.5 py-0.5 text-[10px] font-medium text-gray-500">
+                            <Clock className="h-2.5 w-2.5" /> Menunggu
                           </span>
                         )}
                         {isCompleted && (
@@ -892,9 +1005,10 @@ export default function SparingMatchPage() {
                     </div>
                     {!isCompleted && (
                       <div className="mt-3 text-center">
-                        <span className={`inline-flex items-center gap-1 rounded-xl ${matchColor.bg} px-4 py-1.5 text-xs font-semibold text-white shadow-sm`}>
-                          <Play className="h-3 w-3" /> Mulai / Input Skor
-                        </span>
+                        <button onClick={() => openMatchScore(m)} disabled={btnDisabled}
+                          className={`inline-flex items-center gap-1 rounded-xl px-4 py-1.5 text-xs font-semibold shadow-sm transition-all ${isBeingScored ? `${matchColor.bg} text-white hover:opacity-90` : btnDisabled ? "bg-gray-100 text-gray-400 cursor-not-allowed" : "bg-[var(--color-primary)]/10 text-[var(--color-primary)] hover:bg-[var(--color-primary)]/20"}`}>
+                          {isBeingScored ? <><Play className="h-3 w-3" /> Mulai / Input Skor</> : btnDisabled ? <><Clock className="h-3 w-3" /> Menunggu</> : <><Play className="h-3 w-3" /> Input Skor</>}
+                        </button>
                       </div>
                     )}
                   </div>
@@ -954,6 +1068,11 @@ export default function SparingMatchPage() {
                 {unassignedMatches.length} belum assign
               </span>
             )}
+            <button onClick={() => refreshControl()} title="Refresh data"
+              className="flex shrink-0 items-center gap-1.5 rounded-full bg-white/15 px-3 py-1.5 text-xs font-semibold text-white shadow-sm backdrop-blur-sm transition-colors hover:bg-white/25">
+              <RefreshCw className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Refresh</span>
+            </button>
           </div>
         </div>
       </div>
@@ -1020,7 +1139,7 @@ export default function SparingMatchPage() {
 
 
               return (
-                <button key={i} onClick={() => { history.pushState(null, ""); setSelCourt(i + 1); }}
+                <button key={i} onClick={() => { history.pushState(null, "", buildUrlWithCourt(i + 1)); setSelCourt(i + 1); }}
                   className={`group relative overflow-hidden rounded-2xl border bg-white p-4 text-left shadow-sm transition-all hover:shadow-md sm:p-5 ${hasLive ? `${color.border} border-2` : "border-gray-200 hover:border-[var(--color-primary)]"}`}>
                   {hasLive && (
                     <div className={`absolute -top-1 -right-1 flex h-10 w-10 items-center justify-center rounded-bl-2xl ${color.bg}`}>
@@ -1063,7 +1182,7 @@ export default function SparingMatchPage() {
               );
             })}
             {unassignedMatches.length > 0 && (
-              <button onClick={() => { history.pushState(null, ""); setSelCourt(0); }}
+              <button onClick={() => { history.pushState(null, "", buildUrlWithCourt(0)); setSelCourt(0); }}
                 className="group relative overflow-hidden rounded-2xl border border-dashed border-gray-300 bg-white p-4 text-left shadow-sm transition-all hover:shadow-md hover:border-[var(--color-primary)] sm:p-5">
                 <div className="flex items-start gap-3 sm:gap-4">
                   <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gray-200 sm:h-14 sm:w-14">

@@ -3,7 +3,7 @@
 import { useState, useEffect } from "react";
 import { useApi } from "@/lib/api-store";
 import type { ApiPb } from "@/lib/api-types";
-import { Save, Upload, ImageIcon, Palette, Type, X } from "lucide-react";
+import { Save, Upload, ImageIcon, Palette, Type, X, Settings } from "lucide-react";
 import { useToast } from "@/components/toast";
 import { LoadingSpinner } from "@/components/loading-spinner";
 import { compressImage } from "@/lib/compress-image";
@@ -181,7 +181,7 @@ export default function SettingsPage() {
   if (!pbsLoaded) return <LoadingSpinner />;
 
   return (
-    <div className="mx-auto max-w-2xl">
+      <div className="mx-auto max-w-2xl">
       <div className="mb-6">
         <h1 className="text-2xl font-bold text-gray-900">Pengaturan PB</h1>
         <p className="mt-0.5 text-sm text-gray-500">Kelola profil PB Anda</p>

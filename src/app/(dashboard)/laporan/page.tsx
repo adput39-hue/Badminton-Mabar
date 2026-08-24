@@ -73,12 +73,20 @@ export default function LaporanPage() {
   }, [monthlyData]);
 
   return (
-    <div className="mx-auto max-w-4xl">
+      <div className="mx-auto max-w-4xl">
       <div className="mb-6 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-2xl font-bold text-gray-900 flex items-center gap-2"><FileText className="h-6 w-6 text-[var(--color-primary)]" /> Laporan Laba Rugi</h1>
           <p className="mt-0.5 text-sm text-gray-500">Rekap laba rugi per bulan</p>
         </div>
+        <select value={yearFilter} onChange={(e) => setYearFilter(e.target.value)}
+          className="rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm shadow-sm focus:border-[var(--color-primary)]">
+          {years.length === 0 && <option value={now.getFullYear().toString()}>{now.getFullYear()}</option>}
+          {years.map((y) => <option key={y} value={y}>{y}</option>)}
+        </select>
+      </div>
+
+      <div className="mb-6 flex justify-end md:mt-0">
         <select value={yearFilter} onChange={(e) => setYearFilter(e.target.value)}
           className="rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm shadow-sm focus:border-[var(--color-primary)]">
           {years.length === 0 && <option value={now.getFullYear().toString()}>{now.getFullYear()}</option>}

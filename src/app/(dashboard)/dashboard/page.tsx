@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Users, Calendar, Swords, Wallet, TrendingUp, Clock, MapPin, ArrowRight, PlusCircle, CalendarPlus, Trophy, CreditCard, CheckCircle2, XCircle, AlertCircle, BarChart3 } from "lucide-react";
+import { Users, Calendar, Swords, Wallet, TrendingUp, Clock, CalendarPlus, Trophy, CreditCard, BarChart3 } from "lucide-react";
 import { getClientPbId } from "@/lib/tenant";
 import { getGrantedNavItems } from "@/lib/nav-items";
 import { toDateOnly } from "@/lib/utils";
@@ -109,26 +109,16 @@ export default function DashboardPage() {
   if (user && !hasDashboardAccess) {
     const menuItems = getGrantedNavItems(user);
     return (
-      <div className="mx-auto max-w-4xl py-4 px-4 sm:px-6">
-        {/* Hero Banner */}
-        <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-blue-600 via-indigo-600 to-purple-700 p-6 sm:p-8">
-          <div className="absolute -right-4 -top-4 h-32 w-32 rounded-full bg-white/10 blur-2xl" />
-          <div className="absolute -bottom-8 -left-8 h-40 w-40 rounded-full bg-white/5 blur-3xl" />
-          <div className="relative flex items-end justify-between">
-            <div className="flex-1">
-              <p className="text-sm font-medium text-white/80">Selamat Datang,</p>
-              <h1 className="mt-1 text-3xl sm:text-4xl font-bold text-white">{user.fullName}!</h1>
-              <p className="mt-2 text-sm text-white/70">Siapkan pilihan menu untuk memulai.</p>
-            </div>
-            <div className="hidden sm:flex items-center justify-center">
-              <svg width="120" height="120" viewBox="0 0 120 120" fill="none" className="opacity-90">
-                <ellipse cx="85" cy="50" rx="30" ry="22" fill="white" fillOpacity="0.15" />
-                <ellipse cx="85" cy="50" rx="26" ry="18" fill="white" fillOpacity="0.1" />
-                <path d="M40 80 L85 50" stroke="white" strokeWidth="3" strokeLinecap="round" />
-                <circle cx="40" cy="80" r="6" fill="white" fillOpacity="0.3" />
-                <circle cx="90" cy="45" r="8" fill="white" fillOpacity="0.4" />
-                <circle cx="90" cy="45" r="4" fill="white" fillOpacity="0.6" />
-              </svg>
+      <div className="relative mx-auto max-w-4xl py-4 px-3 sm:px-4">
+        {/* Hero Banner with Background Image */}
+        <div className="relative overflow-hidden rounded-3xl p-6 sm:p-8">
+          <img src="/images/header-bg.png" alt="" className="absolute inset-0 h-full w-full object-cover" />
+          <div className="absolute inset-0 bg-gradient-to-r from-black/35 via-black/10 to-transparent" />
+          <div className="relative flex items-end justify-between gap-4">
+            <div className="flex-1 min-w-0">
+              <p className="text-sm font-medium text-white/80 drop-shadow">Selamat Datang,</p>
+              <h1 className="mt-1 truncate text-3xl sm:text-4xl font-bold text-white drop-shadow">{user.fullName || "Admin"}!</h1>
+              <p className="mt-2 text-sm text-white/80 drop-shadow">Siapkan pilihan menu untuk memulai.</p>
             </div>
           </div>
         </div>
@@ -139,50 +129,44 @@ export default function DashboardPage() {
         ) : (
           <>
             <h2 className="mt-8 mb-4 text-lg font-bold text-gray-900">Menu Utama</h2>
-            <div className="grid grid-cols-3 gap-3 sm:grid-cols-4">
+            <div className="grid grid-cols-3 gap-2 sm:gap-3">
               {menuItems.map((item) => {
                 const Icon = item.icon;
                 return (
                   <Link key={item.href} href={item.href} className="group">
                     <div className="rounded-2xl border border-gray-100 bg-white p-3 shadow-sm transition-all hover:shadow-md hover:-translate-y-0.5">
-                      <div className={`flex h-12 w-12 items-center justify-center rounded-2xl ${item.color}`}>
-                        <Icon className="h-6 w-6 text-white" />
+                      <div className="flex h-16 w-full items-center justify-center">
+                        <Icon className={`h-8 w-8 ${item.textColor}`} />
                       </div>
-                      <p className="mt-2 text-sm font-semibold text-gray-900 leading-tight">{item.label}</p>
-                      {item.desc && <p className="mt-0.5 text-[11px] text-gray-500 leading-tight line-clamp-2">{item.desc}</p>}
+                      <p className="mt-2 text-center text-sm font-bold text-gray-900 leading-tight">{item.label}</p>
+                      {item.desc && <p className="mt-0.5 text-center text-[10px] text-gray-500 leading-tight line-clamp-2">{item.desc}</p>}
                     </div>
                   </Link>
                 );
               })}
             </div>
-
-            {/* Promo Card */}
-            <div className="mt-6 rounded-2xl border border-gray-100 bg-white p-4 shadow-sm">
-              <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-blue-500 to-indigo-600">
-                  <BarChart3 className="h-5 w-5 text-white" />
-                </div>
-                <div className="flex-1">
-                  <p className="text-sm font-semibold text-gray-900">Pantau permainan secara real-time</p>
-                  <p className="text-xs text-gray-500">Lihat skor langsung dan statistik pertandingan</p>
-                </div>
-                <ArrowRight className="h-4 w-4 text-gray-400" />
-              </div>
-            </div>
           </>
         )}
+
+        {/* Floating User Avatar */}
+        <div className="fixed bottom-6 right-6 z-30 max-2xl:block hidden 2xl:hidden">
+          <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[var(--color-primary)] text-white text-lg font-bold shadow-lg ring-2 ring-white">
+            {user.fullName?.charAt(0).toUpperCase() || 'A'}
+          </div>
+        </div>
       </div>
     );
   }
 
-  return (
+return (
     <div className="mx-auto max-w-7xl">
+      {user && <WelcomeHero fullName={user.fullName || "Admin"} />}
       {!data ? (
-        <div className="flex items-center justify-center py-20"><div className="h-8 w-8 animate-spin rounded-full border-4 border-[var(--color-primary)] border-t-transparent" /></div>
+        <div className="mt-6 flex items-center justify-center py-20"><div className="h-8 w-8 animate-spin rounded-full border-4 border-[var(--color-primary)] border-t-transparent" /></div>
       ) : (
         <>
           {/* Stat Cards */}
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+          <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
             <StatCard icon={<Users className="h-8 w-8 text-[var(--color-primary)]/20" />} value={internalMembers.length} label="Total Anggota" sub="Terdaftar" />
             <StatCard icon={<Calendar className="h-8 w-8 text-[var(--color-primary)]/20" />} value={thisMonthActivities} label="Main Bareng Bulan Ini" sub="Kegiatan" />
             <StatCard icon={<Clock className="h-8 w-8 text-[var(--color-primary)]/20" />} value={nextDate ? `${nextDate.date} ${nextDate.month}` : "—"} label="Jadwal Berikutnya" sub={nextSchedule ? `${nextSchedule.courtTime?.slice(0,5) || ""}` : ""} />
@@ -372,13 +356,39 @@ export default function DashboardPage() {
   );
 }
 
+function WelcomeHero({ fullName }: { fullName: string }) {
+  return (
+    <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[var(--color-primary)] to-[var(--color-primary-hover)] p-6 sm:p-8">
+      <div className="absolute -right-4 -top-4 h-32 w-32 rounded-full bg-white/10 blur-2xl" />
+      <div className="absolute -bottom-8 -left-8 h-40 w-40 rounded-full bg-white/5 blur-3xl" />
+      <div className="relative flex items-end justify-between gap-4">
+        <div className="flex-1 min-w-0">
+          <p className="text-sm font-medium text-white/80">Selamat Datang,</p>
+          <h1 className="mt-1 truncate text-2xl sm:text-4xl font-bold text-white">{fullName}!</h1>
+          <p className="mt-2 text-sm text-white/70">Siapkan pilihan menu untuk memulai.</p>
+        </div>
+        <div className="flex shrink-0 items-center justify-center">
+          <svg viewBox="0 0 120 120" fill="none" className="h-20 w-20 opacity-90 sm:h-28 sm:w-28 lg:h-32 lg:w-32">
+            <ellipse cx="85" cy="50" rx="30" ry="22" fill="white" fillOpacity="0.15" />
+            <ellipse cx="85" cy="50" rx="26" ry="18" fill="white" fillOpacity="0.1" />
+            <path d="M40 80 L85 50" stroke="white" strokeWidth="3" strokeLinecap="round" />
+            <circle cx="40" cy="80" r="6" fill="white" fillOpacity="0.3" />
+            <circle cx="90" cy="45" r="8" fill="white" fillOpacity="0.4" />
+            <circle cx="90" cy="45" r="4" fill="white" fillOpacity="0.6" />
+          </svg>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function StatCard({ icon, value, label, sub }: { icon: React.ReactNode; value: string | number; label: string; sub: string }) {
   return (
-    <div className="relative overflow-hidden rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
+    <div className="relative flex h-full min-h-[140px] flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
       <div className="absolute right-3 top-3 opacity-20">{icon}</div>
-      <p className="text-xs font-medium text-gray-500">{label}</p>
+      <p className="line-clamp-2 pr-10 text-xs font-medium leading-snug text-gray-500">{label}</p>
       <p className="mt-1 text-2xl font-bold text-gray-900">{value}</p>
-      <p className="mt-0.5 text-xs text-gray-500">{sub}</p>
+      <p className="mt-auto pt-0.5 text-xs text-gray-500">{sub}</p>
     </div>
   );
 }

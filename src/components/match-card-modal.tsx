@@ -57,6 +57,7 @@ export function MatchCardModal({ match, members, title, pbColor, onClose, onSave
   const [autoZoom, setAutoZoom] = useState<number>(DEFAULT_ZOOM);
   const [dragging, setDragging] = useState(false);
   const photoBoxRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const dragStart = useRef<{ px: number; py: number; x: number; y: number } | null>(null);
   const ratioRef = useRef<number>(1);
   const touchedRef = useRef(false);
@@ -101,7 +102,7 @@ export function MatchCardModal({ match, members, title, pbColor, onClose, onSave
     setError("");
     try {
       setLoading(true);
-      const data = await compressImage(file, 1200);
+      const data = await compressImage(file, 1920, 0.85);
       const r = await new Promise<number>((resolve) => {
         const img = new Image();
         img.onload = () => resolve(img.naturalWidth && img.naturalHeight ? img.naturalWidth / img.naturalHeight : 1);
@@ -290,16 +291,19 @@ export function MatchCardModal({ match, members, title, pbColor, onClose, onSave
           {/* Controls */}
           <div className="flex flex-col gap-3">
             {allowUpload && (
-              <label className="flex cursor-pointer flex-col items-center gap-2 rounded-2xl border-2 border-dashed border-gray-300 px-4 py-8 text-center transition-colors hover:border-[var(--color-primary)] hover:bg-[var(--color-primary-light)]">
-                <Upload className="h-6 w-6 text-gray-400" />
-                <span className="text-sm font-medium text-gray-600">Upload Foto Pertandingan</span>
-                <span className="text-xs text-gray-400">Foto aksi pemain, format landscape lebih baik</span>
-                <input type="file" accept="image/*" className="hidden" disabled={loading} onChange={(e) => {
+              <>
+                <button type="button" onClick={() => fileInputRef.current?.click()} disabled={loading}
+                  className="flex cursor-pointer flex-col items-center gap-2 rounded-2xl border-2 border-dashed border-gray-300 px-4 py-8 text-center transition-colors hover:border-[var(--color-primary)] hover:bg-[var(--color-primary-light)] disabled:opacity-60">
+                  <Upload className="h-6 w-6 text-gray-400" />
+                  <span className="text-sm font-medium text-gray-600">Upload Foto Pertandingan</span>
+                  <span className="text-xs text-gray-400">Foto aksi pemain, format landscape lebih baik</span>
+                </button>
+                <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={(e) => {
                   const file = e.target.files?.[0] || null;
                   e.target.value = "";
                   onPickFile(file);
                 }} />
-              </label>
+              </>
             )}
             {photo && allowUpload && (
               <div className="rounded-xl border border-gray-200 bg-white px-4 py-3">

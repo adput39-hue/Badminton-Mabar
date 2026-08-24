@@ -134,12 +134,19 @@ export default function LabaRugiPage() {
   }
 
   return (
-    <div className="mx-auto max-w-4xl">
+      <div className="mx-auto max-w-4xl">
       <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-2xl font-bold text-gray-900 flex items-center gap-2"><TrendingUp className="h-6 w-6 text-[var(--color-primary)]" /> Laba Rugi</h1>
           <p className="mt-0.5 text-sm text-gray-500">Hitung laba rugi setiap jadwal mabar & sparing</p>
         </div>
+        <button onClick={calculateAll} disabled={calculating}
+          className="inline-flex items-center gap-2 rounded-xl bg-[var(--color-primary)] px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-[var(--color-primary-hover)] disabled:opacity-50">
+          <Calculator className="h-4 w-4" /> {calculating ? "Menghitung..." : "Hitung Semua"}
+        </button>
+      </div>
+
+      <div className="mb-6 flex justify-end md:mt-0">
         <button onClick={calculateAll} disabled={calculating}
           className="inline-flex items-center gap-2 rounded-xl bg-[var(--color-primary)] px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-[var(--color-primary-hover)] disabled:opacity-50">
           <Calculator className="h-4 w-4" /> {calculating ? "Menghitung..." : "Hitung Semua"}

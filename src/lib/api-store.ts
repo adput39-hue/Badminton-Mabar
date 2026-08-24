@@ -1,20 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { getClientPbId } from "@/lib/tenant";
-import { getSupabase } from "@/lib/supabase";
-
-const TABLE_MAP: Record<string, string> = {
-  schedules: "schedules",
-  matches: "matches",
-  members: "members",
-  attendances: "attendances",
-  "match-history": "match_history",
-  pbs: "pb",
-  users: "users",
-  "user-levels": "user_levels",
-  "kas-mutasi": "kas_mutasi",
-  "kas-biaya": "kas_biaya",
-  "laba-rugi": "laba_rugi",
-};
 
 async function apiFetch<T>(url: string, options?: RequestInit): Promise<T> {
   const pbId = getClientPbId();
@@ -34,7 +19,7 @@ async function apiFetch<T>(url: string, options?: RequestInit): Promise<T> {
   return res.json();
 }
 
-export function useApi<T extends { id: string }>(resource: string, query = "", refreshMs = 60000) {
+export function useApi<T extends { id: string }>(resource: string, query = "", refreshMs = 0) {
   const [items, setItems] = useState<T[]>([]);
   const [loaded, setLoaded] = useState(false);
   const url = `/api/${resource}${query}`;
@@ -64,19 +49,6 @@ export function useApi<T extends { id: string }>(resource: string, query = "", r
   const refresh = useCallback(async () => {
     return fetchData();
   }, [fetchData]);
-
-  const realtimeTable = TABLE_MAP[resource];
-  useEffect(() => {
-    const sb = getSupabase();
-    if (!realtimeTable || !sb) return;
-    const channel = sb
-      .channel(`${resource}-realtime`)
-      .on("postgres_changes", { event: "*", schema: "public", table: realtimeTable }, () => {
-        refresh();
-      })
-      .subscribe();
-    return () => { sb.removeChannel(channel); };
-  }, [resource, realtimeTable, refresh]);
 
   const add = useCallback(
     async (data: Record<string, unknown>) => {
@@ -112,6 +84,22 @@ export function useApi<T extends { id: string }>(resource: string, query = "", r
     [baseUrl]
   );
 
+  const batch = useCallback(
+    async (data: Record<string, unknown>, subPath = "batch-upsert") => {
+      const res = await apiFetch<T[]>(`${baseUrl}/${subPath}`, {
+        method: "POST",
+        body: JSON.stringify(data),
+      });
+      setItems((prev) => {
+        const map = new Map(prev.map((i) => [i.id, i]));
+        res.forEach((i) => map.set(i.id, i));
+        return Array.from(map.values());
+      });
+      return res;
+    },
+    [baseUrl]
+  );
+
   const getById = useCallback(
     (id: string) => items.find((item) => item.id === id),
     [items]
@@ -122,7 +110,7 @@ export function useApi<T extends { id: string }>(resource: string, query = "", r
     [items]
   );
 
-  return { items, loaded, refresh, add, update, remove, getById, getWhere };
+  return { items, loaded, refresh, add, update, remove, batch, getById, getWhere };
 }
 
 export interface ControlData {
@@ -137,17 +125,19 @@ export function useControlData(refreshMs = 60000) {
   const [data, setData] = useState<ControlData>({ schedules: [], members: [], matches: [], tournaments: [], teams: [] });
   const [loaded, setLoaded] = useState(false);
   const timerRef = useRef<ReturnType<typeof setInterval>>(undefined);
+  const fetchSeqRef = useRef(0);
 
   const fetchData = useCallback(async () => {
+    const seq = ++fetchSeqRef.current;
     try {
       const result = await apiFetch<ControlData>("/api/control-data");
-      setData(result);
+      if (seq === fetchSeqRef.current) setData(result);
       return result;
     } catch (err) {
       console.error(err);
       return null;
     } finally {
-      setLoaded(true);
+      if (seq === fetchSeqRef.current) setLoaded(true);
     }
   }, []);
 

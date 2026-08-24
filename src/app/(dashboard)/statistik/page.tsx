@@ -3,7 +3,7 @@
 import { useState, useMemo } from "react";
 import { useApi } from "@/lib/api-store";
 import type { ApiMember, ApiAttendance, ApiMatchHistory, ApiMatch, ApiSchedule, ApiLabaRugi } from "@/lib/api-types";
-import { BarChart3, Users, Trophy, Target, Calendar, TrendingUp, TrendingDown, DollarSign } from "lucide-react";
+import { BarChart3, Users, Trophy, Target, Calendar, TrendingUp, TrendingDown, DollarSign, Monitor } from "lucide-react";
 
 const monthNames = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
 const tabs = [
@@ -121,7 +121,7 @@ export default function StatistikPage() {
   const maxAktivitas = Math.max(...aktivitasData.map((a) => Math.max(a.schedules, a.matches)), 1);
 
   return (
-    <div className="mx-auto max-w-4xl">
+      <div className="mx-auto max-w-4xl">
       <div className="mb-6">
         <h1 className="text-2xl font-bold text-gray-900 flex items-center gap-2"><BarChart3 className="h-6 w-6 text-[var(--color-primary)]" /> Statistik</h1>
         <p className="mt-0.5 text-sm text-gray-500">Analitik dan rekap data PB</p>

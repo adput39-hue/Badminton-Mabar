@@ -3,7 +3,7 @@
 import { useState, useMemo, useEffect } from "react";
 import { useApi } from "@/lib/api-store";
 import type { ApiMatch, ApiSchedule, ApiMember } from "@/lib/api-types";
-import { Filter, ChevronLeft, ChevronRight, Calendar, Swords, User, ImageIcon } from "lucide-react";
+import { Filter, ChevronLeft, ChevronRight, Calendar, Swords, User, ImageIcon, Trophy } from "lucide-react";
 import { LoadingSpinner } from "@/components/loading-spinner";
 import ShuttlecockIcon from "@/components/shuttlecock-icon";
 import { MatchCardModal } from "@/components/match-card-modal";
@@ -57,8 +57,8 @@ export default function RiwayatPage() {
   }, [schedules, completed]);
 
   return (
-    <div className="mx-auto max-w-[1440px] px-2 py-4 sm:px-4 sm:py-6 md:px-6" style={{ backgroundColor: "#F8FAFC" }}>
-      {/* Header */}
+      <div className="mx-auto max-w-[1440px] px-2 py-4 sm:px-4 sm:py-6 md:px-6" style={{ backgroundColor: "#F8FAFC" }}>
+      {/* Header - Desktop */}
       <div className="mb-6 overflow-hidden rounded-2xl bg-gradient-to-br from-[var(--color-primary)] to-[var(--color-primary-hover)] px-4 py-4 shadow-md sm:px-6 sm:py-5">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <div>

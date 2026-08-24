@@ -37,7 +37,7 @@ export default function LeaguePage() {
   if (!loaded) return <div className="flex items-center justify-center py-20"><LoadingSpinner /></div>;
 
   return (
-    <div className="mx-auto max-w-4xl">
+      <div className="mx-auto max-w-4xl">
       <div className="mb-6 flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">League</h1>

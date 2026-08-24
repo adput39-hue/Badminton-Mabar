@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useApi } from "@/lib/api-store";
 import type { ApiTournament, ApiTeam, ApiTeamPlayer, ApiMember, ApiSchedule, ApiMatch } from "@/lib/api-types";
-import { Trophy, Plus, Trash2, ChevronLeft, Swords } from "lucide-react";
+import { Trophy, Plus, Trash2, ChevronLeft, Swords, Pencil } from "lucide-react";
 import { useToast } from "@/components/toast";
 import { LoadingSpinner } from "@/components/loading-spinner";
 import { compressImage } from "@/lib/compress-image";
@@ -21,6 +21,7 @@ export default function LeagueDetailPage() {
 
   const [loading, setLoading] = useState(true);
   const [showAddTeam, setShowAddTeam] = useState(false);
+  const [editingTeam, setEditingTeam] = useState<ApiTeam | null>(null);
   const [teamName, setTeamName] = useState("");
   const [teamColor, setTeamColor] = useState("#0d9488");
   const [teamMemberIds, setTeamMemberIds] = useState<string[]>([]);
@@ -179,29 +180,6 @@ export default function LeagueDetailPage() {
 
   const standingsModeLabel = (tournament?.standingsMode || "points") === "score" ? "Total Skor" : "Poin Kemenangan";
 
-  async function addTeam() {
-    if (!teamName.trim()) return;
-    setSavingTeam(true);
-    try {
-      const res = await fetch("/api/teams", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tournamentId: id, name: teamName.trim(), color: teamColor, icon: teamIcon || null, memberIds: teamMemberIds }),
-      });
-      if (!res.ok) { const errBody = await res.json().catch(() => null); throw new Error(errBody?.error || (await res.text())); }
-      await load();
-      setShowAddTeam(false);
-      setTeamName("");
-      setTeamColor("#0d9488");
-      setTeamMemberIds([]);
-      toast("success", "Tim berhasil ditambahkan");
-    } catch (err) {
-      toast("error", "Gagal: " + (err as Error).message);
-    } finally {
-      setSavingTeam(false);
-    }
-  }
-
   async function removeTeam(teamId: string) {
     try {
       const res = await fetch(`/api/teams/${teamId}`, { method: "DELETE" });
@@ -210,6 +188,42 @@ export default function LeagueDetailPage() {
       toast("success", "Tim berhasil dihapus");
     } catch (err) {
       toast("error", "Gagal: " + (err as Error).message);
+    }
+  }
+
+  function openEditTeam(team: ApiTeam) {
+    setEditingTeam(team);
+    setTeamName(team.name);
+    setTeamColor(team.color || "#0d9488");
+    setTeamIcon(team.icon || "");
+    setTeamMemberIds((team.players || []).map((tp) => tp.memberId));
+    setSearchQuery("");
+    setShowAddTeam(true);
+  }
+
+  async function saveTeam() {
+    if (!teamName.trim()) return;
+    setSavingTeam(true);
+    try {
+      const url = editingTeam ? `/api/teams/${editingTeam.id}` : "/api/teams";
+      const res = await fetch(url, {
+        method: editingTeam ? "PUT" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(editingTeam ? { name: teamName.trim(), color: teamColor, icon: teamIcon || null, memberIds: teamMemberIds } : { tournamentId: id, name: teamName.trim(), color: teamColor, icon: teamIcon || null, memberIds: teamMemberIds }),
+      });
+      if (!res.ok) { const errBody = await res.json().catch(() => null); throw new Error(errBody?.error || (await res.text())); }
+      await load();
+      setShowAddTeam(false);
+      setEditingTeam(null);
+      setTeamName("");
+      setTeamColor("#0d9488");
+      setTeamMemberIds([]);
+      setTeamIcon("");
+      toast("success", editingTeam ? "Tim berhasil diperbarui" : "Tim berhasil ditambahkan");
+    } catch (err) {
+      toast("error", "Gagal: " + (err as Error).message);
+    } finally {
+      setSavingTeam(false);
     }
   }
 
@@ -315,7 +329,7 @@ export default function LeagueDetailPage() {
         <div className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
           <div className="mb-4 flex items-center justify-between">
             <h2 className="text-sm font-bold text-gray-700">Tim <span className="text-xs font-normal text-gray-400">({teams.length})</span></h2>
-            <button onClick={() => setShowAddTeam(true)} className="inline-flex items-center gap-1 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-xs font-semibold text-white"><Plus className="h-3 w-3" /> Tambah Tim</button>
+            <button onClick={() => { setShowAddTeam(true); setEditingTeam(null); setTeamName(""); setTeamColor("#0d9488"); setTeamIcon(""); setTeamMemberIds([]); setSearchQuery(""); }} className="inline-flex items-center gap-1 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-xs font-semibold text-white"><Plus className="h-3 w-3" /> Tambah Tim</button>
           </div>
           {teams.length === 0 ? (
             <p className="py-6 text-center text-xs text-gray-400">Belum ada tim. Tambah tim untuk memulai.</p>
@@ -331,7 +345,10 @@ export default function LeagueDetailPage() {
                       <span className="text-sm font-semibold text-gray-800">{team.name}</span>
                       <span className="text-[10px] text-gray-400">({team.players?.length || 0} pemain)</span>
                     </div>
-                    <button onClick={() => removeTeam(team.id)} className="text-gray-300 hover:text-red-500"><Trash2 className="h-3.5 w-3.5" /></button>
+                    <div className="flex items-center gap-1">
+                      <button onClick={() => openEditTeam(team)} className="rounded-lg p-1 text-gray-300 hover:text-[var(--color-primary)] hover:bg-gray-50" title="Edit tim"><Pencil className="h-3.5 w-3.5" /></button>
+                      <button onClick={() => removeTeam(team.id)} className="text-gray-300 hover:text-red-500" title="Hapus tim"><Trash2 className="h-3.5 w-3.5" /></button>
+                    </div>
                   </div>
                   {team.players && team.players.length > 0 && (
                     <div className="flex flex-wrap gap-1">
@@ -347,7 +364,7 @@ export default function LeagueDetailPage() {
 
           {showAddTeam && (
             <div className="mt-4 rounded-xl border border-dashed border-gray-300 p-4">
-              <h3 className="text-xs font-bold text-gray-700 mb-3">Tambah Tim</h3>
+              <h3 className="text-xs font-bold text-gray-700 mb-3">{editingTeam ? "Edit Tim" : "Tambah Tim"}</h3>
               <div className="space-y-3">
                 <input value={teamName} onChange={(e) => setTeamName(e.target.value)} placeholder="Nama tim"
                   className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm focus:border-[var(--color-primary)] focus:ring-2 focus:ring-[var(--color-primary)]/10" />
@@ -436,8 +453,8 @@ export default function LeagueDetailPage() {
                   )}
                 </div>
                 <div className="flex justify-end gap-2">
-                  <button onClick={() => { setShowAddTeam(false); setTeamName(""); setTeamMemberIds([]); setSearchQuery(""); setTeamIcon(""); setColorPickerOpen(false); }} className="rounded-lg border border-gray-200 px-3 py-1.5 text-xs text-gray-600 hover:bg-gray-50">Batal</button>
-                  <button onClick={addTeam} disabled={!teamName.trim() || savingTeam} className="rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">{savingTeam ? "Menyimpan..." : "Simpan"}</button>
+                  <button onClick={() => { setShowAddTeam(false); setEditingTeam(null); setTeamName(""); setTeamMemberIds([]); setSearchQuery(""); setTeamIcon(""); setColorPickerOpen(false); }} className="rounded-lg border border-gray-200 px-3 py-1.5 text-xs text-gray-600 hover:bg-gray-50">Batal</button>
+                  <button onClick={saveTeam} disabled={!teamName.trim() || savingTeam} className="rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">{savingTeam ? "Menyimpan..." : "Simpan"}</button>
                 </div>
               </div>
             </div>

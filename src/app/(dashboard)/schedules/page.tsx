@@ -152,12 +152,15 @@ const today = todayDateOnly();
   if (!schedulesLoaded || !membersLoaded || !attendancesLoaded || !matchesLoaded) return <LoadingSpinner />;
 
   return (
-    <div className="mx-auto max-w-6xl">
+      <div className="mx-auto max-w-6xl">
       <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Jadwal Mabar</h1>
           <p className="mt-0.5 text-sm text-gray-500">{upcoming.length} jadwal mendatang</p>
         </div>
+      </div>
+
+      <div className="mb-6 flex justify-end">
         <button onClick={openAdd} className="inline-flex items-center gap-2 rounded-xl bg-[var(--color-primary)] px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-all hover:bg-[var(--color-primary-hover)] hover:shadow-md"><Plus className="h-4 w-4" /> Buat Jadwal</button>
       </div>
 
@@ -550,4 +553,5 @@ function AttendanceModal({ scheduleId: _scheduleId, members, attendances, onChan
     </div>
   );
 }
+
 

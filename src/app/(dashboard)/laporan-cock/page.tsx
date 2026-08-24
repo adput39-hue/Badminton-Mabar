@@ -4,7 +4,7 @@ import { useState, useMemo } from "react";
 import { useApi } from "@/lib/api-store";
 import type { ApiMatch, ApiSchedule, ApiMember } from "@/lib/api-types";
 import { LoadingSpinner } from "@/components/loading-spinner";
-import { ChevronDown, ChevronUp, Filter } from "lucide-react";
+import { ChevronDown, ChevronUp, Filter, Target } from "lucide-react";
 
 const monthNames = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
 
@@ -76,12 +76,24 @@ export default function LaporanCockPage() {
   if (!matchesLoaded || !schedulesLoaded || !membersLoaded) return <LoadingSpinner />;
 
   return (
-    <div className="mx-auto max-w-4xl px-4">
+      <div className="mx-auto max-w-4xl px-4">
       <div className="mb-6 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Laporan Pemakaian Cock</h1>
           <p className="mt-0.5 text-sm text-gray-500">Rekap pemakaian cock per jadwal</p>
         </div>
+        <div className="flex items-center gap-2">
+          {monthOpts.length > 0 && (
+            <select value={monthFilter} onChange={(e) => setMonthFilter(e.target.value)}
+              className="rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm shadow-sm focus:border-[var(--color-primary)]">
+              <option value="all">Semua Bulan</option>
+              {monthOpts.map((mk) => <option key={mk} value={mk}>{getMonthLabel(mk)}</option>)}
+            </select>
+          )}
+        </div>
+      </div>
+
+      <div className="mb-6 flex justify-end md:mt-0">
         <div className="flex items-center gap-2">
           {monthOpts.length > 0 && (
             <select value={monthFilter} onChange={(e) => setMonthFilter(e.target.value)}
