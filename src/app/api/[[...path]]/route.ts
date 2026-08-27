@@ -445,9 +445,13 @@ async function authPromotePost() {
 /* ============================================================ */
 /* pbs / teams / schedules / tournaments                         */
 /* ============================================================ */
-async function pbsGet() {
+async function pbsGet(request: Request) {
   try {
+    const url = new URL(request.url);
+    const pbId = url.searchParams.get("pbId");
+    const where = pbId ? { id: pbId } : {};
     const pbs = await prisma.pb.findMany({
+      where,
       orderBy: { createdAt: "desc" },
       include: {
         _count: { select: { users: true, members: true, schedules: true } },
@@ -2473,7 +2477,7 @@ async function dispatch(request: Request, path: string[], method: string): Promi
     }
   } else if (a === "pbs") {
     if (!b) {
-      if (method === "GET") return pbsGet();
+      if (method === "GET") return pbsGet(request);
       if (method === "POST") return pbsPost(request);
     } else if (!c) {
       if (method === "GET") return pbGet(request, { params: Promise.resolve({ id: b }) });

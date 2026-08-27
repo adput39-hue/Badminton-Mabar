@@ -8,7 +8,7 @@ import { getGameTarget, getGameWinner, getNotesText } from "@/lib/utils";
 import type { ApiMatch, ApiMember } from "@/lib/api-types";
 
 const ZOOM_MIN = 0.5;
-const ZOOM_MAX = 2.5;
+const ZOOM_MAX = 3;
 const ZOOM_STEP = 0.05;
 const DEFAULT_ZOOM = 1;
 
@@ -103,7 +103,8 @@ export function MatchCardModal({ match, members, title, pbColor, onClose, onSave
         const res = await fetch(`/api/pbs?pbId=${encodeURIComponent(pbId)}`);
         if (!res.ok) return;
         const list = await res.json();
-        const logoUrl: string | undefined = Array.isArray(list) ? list[0]?.logoUrl : (list as any)?.logoUrl;
+        const pb = Array.isArray(list) ? list.find((p: any) => p.id === pbId) : list;
+        const logoUrl: string | undefined = pb?.logoUrl;
         if (!logoUrl || cancelled) return;
         const blob = await (await fetch(logoUrl)).blob();
         const dataUrl = await new Promise<string>((resolve, reject) => {
@@ -206,11 +207,11 @@ export function MatchCardModal({ match, members, title, pbColor, onClose, onSave
     if (!s || !photoBoxRef.current) return;
     touchedRef.current = true;
     const rect = photoBoxRef.current.getBoundingClientRect();
-    const cx = Math.max(0, (rect.width * zoom - rect.width) / 2);
-    const cy = Math.max(0, (rect.height * zoom - rect.height) / 2);
+    const maxPanX = rect.width * zoom;
+    const maxPanY = rect.height * zoom;
     setPan({
-      x: clamp(s.x + (e.clientX - s.px), -cx, cx),
-      y: clamp(s.y + (e.clientY - s.py), -cy, cy),
+      x: clamp(s.x + (e.clientX - s.px), -maxPanX, maxPanX),
+      y: clamp(s.y + (e.clientY - s.py), -maxPanY, maxPanY),
     });
   }
 
@@ -263,7 +264,7 @@ export function MatchCardModal({ match, members, title, pbColor, onClose, onSave
                     alt="Foto pertandingan"
                     draggable={false}
                     onLoad={onImgLoad}
-                    className={`h-full w-full object-cover select-none ${allowUpload ? "pointer-events-none" : ""}`}
+                    className={`h-full w-full object-contain select-none ${allowUpload ? "pointer-events-none" : ""}`}
                     style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }}
                   />
                   {dragging && <div className="absolute inset-0 bg-black/10" />}
@@ -278,7 +279,7 @@ export function MatchCardModal({ match, members, title, pbColor, onClose, onSave
                 <img
                   src={pbLogo}
                   alt="Logo PB"
-                  className="pointer-events-none absolute left-3 top-3 z-10 h-11 w-11 rounded-full bg-white/90 p-1 shadow-md"
+                  className="pointer-events-none absolute left-4 top-4 z-10 h-20 w-20 drop-shadow-lg"
                 />
               )}
               <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-transparent" />

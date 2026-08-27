@@ -130,8 +130,10 @@ function openAdd() { setEditId(null); setForm({ title: "", date: "", location: "
       const currentIds = currentAtts.map((a) => a.memberId);
       const toAdd = selectedIds.filter((id) => !currentIds.includes(id));
       const toRemove = currentAtts.filter((a) => !selectedIds.includes(a.memberId));
-      for (const memberId of toAdd) await addAtt({ scheduleId, memberId, status: "undangan" });
-      for (const att of toRemove) await removeAtt(att.id);
+      await Promise.all([
+        ...toAdd.map((memberId) => addAtt({ scheduleId, memberId, status: "undangan" })),
+        ...toRemove.map((att) => removeAtt(att.id)),
+      ]);
       setShowPeserta(null);
       toast("success", "Peserta berhasil disimpan");
     } catch (err) {

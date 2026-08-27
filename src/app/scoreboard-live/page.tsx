@@ -363,7 +363,7 @@ export default function ScoreboardLivePage() {
   if (!selSparingId && !selTournamentId && !selMabarId) {
     return (
       <div className="relative min-h-screen bg-[var(--color-bg)]">
-        <div className="relative overflow-hidden bg-gradient-to-br from-[var(--color-primary)] to-[var(--color-primary-hover)] pb-6 pt-4 sm:pb-8 sm:pt-6">
+        <div className="relative overflow-hidden bg-gradient-to-br from-[var(--color-primary)] to-[var(--color-primary-hover)] pb-6 pt-4 sm:pb-8 sm:pt-6 lg:sticky lg:top-0 lg:z-20">
           <div className="pointer-events-none absolute inset-0 overflow-hidden">
             <div className="absolute -top-16 -left-16 h-48 w-48 rounded-full bg-white/10 blur-3xl" />
             <div className="absolute -bottom-10 -right-10 h-40 w-40 rounded-full bg-white/5 blur-2xl" />
@@ -477,7 +477,7 @@ export default function ScoreboardLivePage() {
     return (
       <>
       <div className="flex min-h-screen flex-col bg-[var(--color-bg)]">
-        <div className="relative overflow-hidden bg-gradient-to-br from-[var(--color-primary)] to-[var(--color-primary-hover)] pb-3 pt-3 sm:pb-4 sm:pt-4">
+        <div className="relative overflow-hidden bg-gradient-to-br from-[var(--color-primary)] to-[var(--color-primary-hover)] pb-3 pt-3 sm:pb-4 sm:pt-4 lg:sticky lg:top-0 lg:z-20">
           <div className="pointer-events-none absolute inset-0 overflow-hidden">
             <div className="absolute -top-16 -left-16 h-48 w-48 rounded-full bg-white/10 blur-3xl" />
             <div className="absolute -bottom-10 -right-10 h-40 w-40 rounded-full bg-white/5 blur-2xl" />
@@ -832,7 +832,7 @@ export default function ScoreboardLivePage() {
     <>
     <div className="flex min-h-screen flex-col bg-[var(--color-bg)]">
       {/* Red Header */}
-      <div className="sticky top-0 z-20 bg-gradient-to-br from-[var(--color-primary)] to-[var(--color-primary-hover)] text-white shadow-md">
+      <div className="bg-gradient-to-br from-[var(--color-primary)] to-[var(--color-primary-hover)] text-white shadow-md lg:sticky lg:top-0 lg:z-20">
         <div className="mx-auto max-w-[1440px] px-3 pt-2 sm:px-4 sm:pt-3">
           {/* Top bar: title + date */}
           <div className="flex items-center justify-between gap-2">

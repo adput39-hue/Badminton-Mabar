@@ -667,6 +667,14 @@ export default function SparingMatchPage() {
     const splitAfterG2 = isTwoGame && curGame === 2 && g1Won && g2Won && g1Winner !== null && g2Winner !== null && g1Winner !== g2Winner;
     const ci = (activeMatch.courtNumber || 1) - 1;
     const color = courtColors[ci % courtColors.length];
+    const serveTeam: 1 | 2 | null = (() => {
+      const raw = (activeMatch as unknown as Record<string, unknown>).lastScorer as number | undefined
+        ?? (liveScoresRef.current[activeMatch.id]?.lastScorer as number | undefined);
+      if (raw === 1 || raw === 2) return raw;
+      if (dispS1 > dispS2) return 1;
+      if (dispS2 > dispS1) return 2;
+      return null;
+    })();
 
     return (
       <>
@@ -695,9 +703,10 @@ export default function SparingMatchPage() {
             <div className="rounded-2xl border border-gray-200 bg-white p-6 shadow-sm">
 
               <div className="flex items-center justify-between mb-2">
-                <div className="flex-1 text-right pr-4">
+                <div className="flex flex-1 flex-col items-end justify-center gap-1 pr-4 text-right">
                   <p className="text-lg font-bold text-gray-900 leading-tight">{getName(activeMatch.team1Player1Id)}</p>
                   <p className="text-lg font-bold text-gray-900 leading-tight">{getName(activeMatch.team1Player2Id)}</p>
+                  {serveTeam === 1 && <span className="inline-flex rounded-full bg-green-500 px-2 py-0.5 text-[10px] font-bold tracking-wide text-white">SERVE</span>}
                 </div>
                 <div className={`text-5xl font-bold tabular-nums ${dispS1 >= scoreTarget ? "text-green-600" : color.text}`}>
                   {dispS1}
@@ -709,9 +718,10 @@ export default function SparingMatchPage() {
                 <div className={`text-5xl font-bold tabular-nums ${dispS2 >= scoreTarget ? "text-green-600" : color.text}`}>
                   {dispS2}
                 </div>
-                <div className="flex-1 text-left pl-4">
+                <div className="flex flex-1 flex-col items-start justify-center gap-1 pl-4 text-left">
                   <p className="text-lg font-bold text-gray-900 leading-tight">{getName(activeMatch.team2Player1Id)}</p>
                   <p className="text-lg font-bold text-gray-900 leading-tight">{getName(activeMatch.team2Player2Id)}</p>
+                  {serveTeam === 2 && <span className="inline-flex rounded-full bg-blue-500 px-2 py-0.5 text-[10px] font-bold tracking-wide text-white">SERVE</span>}
                 </div>
               </div>
 
