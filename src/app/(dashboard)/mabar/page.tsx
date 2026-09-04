@@ -11,6 +11,8 @@ import { buildPairingSuggestions, type PairingRecord, type PairingSuggestion } f
 import { toDateOnly, todayDateOnly } from "@/lib/utils";
 import { writeLiveScore, readLiveScore } from "@/lib/firebase";
 
+type Group = { id: string; name: string; memberIds: string[] };
+
 const courtColors = [
   { bg: "bg-green-500", border: "border-green-500", text: "text-green-600", badge: "bg-green-100 text-green-700", badgeIcon: "text-green-500", liveBadge: "bg-green-500 text-white" },
   { bg: "bg-blue-500", border: "border-blue-500", text: "text-blue-600", badge: "bg-blue-100 text-blue-700", badgeIcon: "text-blue-500", liveBadge: "bg-blue-500 text-white" },
@@ -58,7 +60,23 @@ export default function MabarPage() {
   const [showStats, setShowStats] = useState(false);
   const [showAbsen, setShowAbsen] = useState(false);
   const [showReferensi, setShowReferensi] = useState(false);
+  const [showGroups, setShowGroups] = useState(false);
+  const [groups, setGroups] = useState<Group[]>([]);
+  const groupsLoadedRef = useRef(false);
   const [pairMode, setPairMode] = useState<"all" | string>("all");
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(`mabar-groups`);
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      if (raw) setGroups(JSON.parse(raw) as Group[]);
+    } catch {}
+    groupsLoadedRef.current = true;
+  }, []);
+  useEffect(() => {
+    if (!groupsLoadedRef.current) return;
+    try { localStorage.setItem(`mabar-groups`, JSON.stringify(groups)); } catch {}
+  }, [groups]);
   const [assignCourtFor, setAssignCourtFor] = useState<string | null>(null);
   const [scoringByCourt, setScoringByCourt] = useState<Record<number, string | null>>({});
   const [scoringMatch, setScoringMatch] = useState<ApiMatch | null>(null);
@@ -719,8 +737,19 @@ export default function MabarPage() {
             <div className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
                 <div className="flex items-center justify-between mb-4">
                   <h3 className="flex items-center gap-2 text-base font-bold text-gray-900"><ListChecks className="h-4 w-4 text-[var(--color-primary)]" /> Antrian</h3>
-                  <button onClick={() => setShowCreate(true)} disabled={!gameMode} className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--color-primary)] px-4 py-2 text-xs font-semibold text-white shadow-sm transition-all hover:bg-[var(--color-primary-hover)] disabled:opacity-50 disabled:cursor-not-allowed"><Plus className="h-3.5 w-3.5" /> Draft</button>
+                  <div className="flex items-center gap-2">
+                    <button onClick={() => setShowGroups(true)} disabled={invitedIds.length === 0} className="inline-flex items-center gap-1.5 rounded-xl border border-gray-200 bg-white px-3.5 py-2 text-xs font-semibold text-gray-700 shadow-sm transition-all hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed"><Users className="h-3.5 w-3.5" /> Bagi Kelompok {groups.length > 0 && <span className="ml-1 rounded-full bg-[var(--color-primary-light)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--color-primary)]">{groups.length}</span>}</button>
+                    <button onClick={() => setShowCreate(true)} disabled={!gameMode} className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--color-primary)] px-4 py-2 text-xs font-semibold text-white shadow-sm transition-all hover:bg-[var(--color-primary-hover)] disabled:opacity-50 disabled:cursor-not-allowed"><Plus className="h-3.5 w-3.5" /> Draft</button>
+                  </div>
                 </div>
+                {groups.length > 0 && (
+                  <div className="mb-3 flex flex-wrap gap-2">
+                    {groups.map((g) => {
+                      const hadirInGroup = g.memberIds.filter((id) => hadirIds.includes(id)).length;
+                      return <span key={g.id} className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-gray-50 px-2.5 py-1 text-xs font-medium text-gray-600">{g.name}: <span className="font-bold text-gray-900">{hadirInGroup}/{g.memberIds.length}</span> <span className="text-[10px] text-gray-400">hadir</span></span>;
+                    })}
+                  </div>
+                )}
                 {draftMatches.length === 0 ? (
                   <p className="text-sm text-gray-400 py-3 text-center">Belum ada draft pertandingan. Buat draft, lalu assign ke lapangan.</p>
                 ) : (
@@ -822,6 +851,7 @@ export default function MabarPage() {
         <CreateMatchForm
           editMatch={editMatch}
           hadir={members.filter((m) => hadirIds.includes(m.id))}
+          groups={groups}
           pairMode={pairMode}
           onPairMode={setPairMode}
           classes={uniqueClasses}
@@ -857,6 +887,15 @@ export default function MabarPage() {
           gameMode={gameMode}
           onAdd={addFromSuggestion}
           onClose={() => setShowReferensi(false)}
+        />
+      )}
+      {showGroups && (
+        <GroupSplitModal
+          members={members}
+          invitedIds={invitedIds}
+          initialGroups={groups}
+          onSave={(g) => { setGroups(g); setShowGroups(false); }}
+          onClose={() => setShowGroups(false)}
         />
       )}
     </div>
@@ -1144,22 +1183,28 @@ function PlayerSelect({ players, selectedId, onSelect, placeholder, playerMatchC
   );
 }
 
-function CreateMatchForm({ hadir, pairMode, onPairMode, classes, editMatch, gameMode, playerMatchCounts, onSubmit, onClose }: {
-  hadir: ApiMember[]; pairMode: "all" | string; onPairMode: (v: "all" | string) => void; classes: string[];
+function CreateMatchForm({ hadir, groups, pairMode, onPairMode, classes, editMatch, gameMode, playerMatchCounts, onSubmit, onClose }: {
+  hadir: ApiMember[]; groups: Group[]; pairMode: "all" | string; onPairMode: (v: "all" | string) => void; classes: string[];
   editMatch: ApiMatch | null; gameMode: string; playerMatchCounts: Map<string, number>;
   onSubmit: (d: { team1: [string, string]; team2: [string, string]; totalGames: number; notes?: string }) => Promise<void>; onClose: () => void;
 }) {
   const { toast } = useToast();
   const [saving, setSaving] = useState(false);
   const totalGames = gameMode.startsWith("2") ? 2 : 1;
+  const [groupId, setGroupId] = useState<string>("all");
   const [team1, setTeam1] = useState<[string | null, string | null]>([editMatch?.team1Player1Id || null, editMatch?.team1Player2Id || null]);
   const [team2, setTeam2] = useState<[string | null, string | null]>([editMatch?.team2Player1Id || null, editMatch?.team2Player2Id || null]);
   const selected = [team1[0], team1[1], team2[0], team2[1]].filter(Boolean) as string[];
 
   const filteredHadir = useMemo(() => {
-    const f = pairMode === "all" ? hadir : hadir.filter((m) => m.class === pairMode);
+    let base = hadir;
+    if (groupId !== "all" && groups.length > 0) {
+      const g = groups.find((x) => x.id === groupId);
+      if (g) base = base.filter((m) => g.memberIds.includes(m.id));
+    }
+    const f = pairMode === "all" ? base : base.filter((m) => m.class === pairMode);
     return [...f].sort((a, b) => (playerMatchCounts.get(a.id) || 0) - (playerMatchCounts.get(b.id) || 0));
-  }, [hadir, pairMode, playerMatchCounts]);
+  }, [hadir, groups, groupId, pairMode, playerMatchCounts]);
   const groupedByClass = useMemo(() => {
     const g: Record<string, ApiMember[]> = {};
     filteredHadir.forEach((m) => { const c = m.class || "X"; if (!g[c]) g[c] = []; g[c].push(m); });
@@ -1212,6 +1257,19 @@ function CreateMatchForm({ hadir, pairMode, onPairMode, classes, editMatch, game
             setSaving(false);
           }
         }} className="space-y-4 p-6">
+          {groups.length > 0 && (
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1.5">Kelompok</label>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" onClick={() => setGroupId("all")} className={`rounded-xl px-4 py-2 text-xs font-medium transition-all ${groupId === "all" ? "bg-[var(--color-primary)] text-white shadow-sm" : "border border-gray-200 text-gray-600 hover:bg-gray-50"}`}>All ({hadir.length})</button>
+                {groups.map((g) => {
+                  const cnt = hadir.filter((m) => g.memberIds.includes(m.id)).length;
+                  return <button key={g.id} type="button" onClick={() => setGroupId(g.id)} className={`rounded-xl px-4 py-2 text-xs font-medium transition-all ${groupId === g.id ? "bg-[var(--color-primary)] text-white shadow-sm" : "border border-gray-200 text-gray-600 hover:bg-gray-50"}`}>{g.name} ({cnt})</button>;
+                })}
+              </div>
+              <p className="mt-1 text-[11px] text-gray-400">Pilih kelompok → daftar pemain hanya dari kelompok itu (yang sudah hadir). All = semua hadir.</p>
+            </div>
+          )}
           {/* Pair Mode */}
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1.5">Mode Pairing</label>
@@ -1364,6 +1422,134 @@ function ReferensiModal({ hadir, takenIds, matchCounts, gameMode, onAdd, onClose
               </div>
             </div>
           )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function GroupSplitModal({ members, invitedIds, initialGroups, onSave, onClose }: {
+  members: ApiMember[]; invitedIds: string[]; initialGroups: Group[]; onSave: (groups: Group[]) => void; onClose: () => void;
+}) {
+  const invitedMembers = useMemo(() => members.filter((m) => invitedIds.includes(m.id)), [members, invitedIds]);
+  const nextName = (idx: number) => `Kelompok ${String.fromCharCode(65 + idx)}`;
+  const [localGroups, setLocalGroups] = useState<Group[]>(() => {
+    if (initialGroups.length > 0) return initialGroups.map((g) => ({ ...g, memberIds: [...g.memberIds] }));
+    return [
+      { id: "g-1", name: "Kelompok A", memberIds: [] },
+      { id: "g-2", name: "Kelompok B", memberIds: [] },
+    ];
+  });
+  const [groupSearch, setGroupSearch] = useState<Record<string, string>>({});
+  const [focusedGroup, setFocusedGroup] = useState<string | null>(null);
+  const blurTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const assigned = useMemo(() => new Set(localGroups.flatMap((g) => g.memberIds)), [localGroups]);
+  const unassigned = useMemo(() => invitedMembers.filter((m) => !assigned.has(m.id)), [invitedMembers, assigned]);
+
+  function addGroup() {
+    const idx = localGroups.length;
+    setLocalGroups((prev) => [...prev, { id: `g-${Date.now()}-${idx}`, name: nextName(idx), memberIds: [] }]);
+  }
+  function removeGroup(id: string) {
+    setLocalGroups((prev) => prev.filter((g) => g.id !== id));
+  }
+  function updateGroupName(id: string, name: string) {
+    setLocalGroups((prev) => prev.map((g) => g.id === id ? { ...g, name } : g));
+  }
+  function addToGroup(groupId: string, memberId: string) {
+    setLocalGroups((prev) => prev.map((g) => {
+      if (g.id === groupId) return { ...g, memberIds: g.memberIds.includes(memberId) ? g.memberIds : [...g.memberIds, memberId] };
+      return { ...g, memberIds: g.memberIds.filter((x) => x !== memberId) };
+    }));
+    setGroupSearch((prev) => ({ ...prev, [groupId]: "" }));
+  }
+  function removeFromGroup(groupId: string, memberId: string) {
+    setLocalGroups((prev) => prev.map((g) => g.id === groupId ? { ...g, memberIds: g.memberIds.filter((x) => x !== memberId) } : g));
+  }
+  function handleRandom() {
+    const shuffled = [...invitedIds].sort(() => Math.random() - 0.5);
+    const n = localGroups.length > 0 ? localGroups.length : 2;
+    let groups: Group[] = localGroups.length > 0 ? localGroups.map((g) => ({ ...g, memberIds: [] as string[] })) : Array.from({ length: 2 }, (_, i) => ({ id: `g-${Date.now()}-${i}`, name: nextName(i), memberIds: [] as string[] }));
+    shuffled.forEach((mid, idx) => { groups[idx % n].memberIds.push(mid); });
+    setLocalGroups(groups);
+    setGroupSearch({});
+  }
+  function handleClear() {
+    setLocalGroups((prev) => prev.map((g) => ({ ...g, memberIds: [] })));
+    setGroupSearch({});
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-3 sm:p-4 backdrop-blur-sm">
+      <div className="flex max-h-[90vh] sm:max-h-[85vh] w-full max-w-3xl flex-col rounded-2xl bg-white shadow-2xl">
+        <div className="flex items-center justify-between border-b border-gray-100 px-4 py-3 sm:px-6 sm:py-4">
+          <div className="min-w-0">
+            <h2 className="text-base sm:text-lg font-bold text-gray-900">Bagi Kelompok</h2>
+            <p className="text-[11px] sm:text-xs text-gray-400 truncate">{invitedMembers.length} peserta terdaftar · {unassigned.length} belum dibagi</p>
+          </div>
+          <button onClick={onClose} className="shrink-0 rounded-lg p-1.5 text-gray-400 hover:bg-gray-100"><XIcon className="h-5 w-5" /></button>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 border-b border-gray-100 px-4 py-2.5 sm:px-6 sm:py-3">
+          <button onClick={handleRandom} className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--color-primary)] px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs font-semibold text-white shadow-sm hover:bg-[var(--color-primary-hover)]"><Shuffle className="h-3.5 w-3.5" /> Bagi Acak</button>
+          <button onClick={handleClear} className="rounded-xl border border-gray-200 px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs font-medium text-gray-600 hover:bg-gray-50">Kosongkan</button>
+          <button onClick={addGroup} className="rounded-xl border border-dashed border-gray-300 px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs font-medium text-gray-600 hover:border-[var(--color-primary)] hover:text-[var(--color-primary)]"><Plus className="h-3.5 w-3.5" /> Tambah Kelompok</button>
+          <span className="hidden sm:inline ml-auto text-xs text-gray-400 self-center">Kelompok dari peserta terdaftar, draft hanya tampilkan yang hadir</span>
+        </div>
+        <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-3 sm:space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
+            {localGroups.map((g) => {
+              const q = (groupSearch[g.id] || "").toLowerCase();
+              const filtered = unassigned.filter((m) => m.name.toLowerCase().includes(q) || (m.class || "").toLowerCase().includes(q)).slice(0, 8);
+              const showDropdown = focusedGroup === g.id && q.length > 0;
+              return (
+                <div key={g.id} className="flex flex-col rounded-2xl border border-gray-200 bg-white p-3 sm:p-4 shadow-sm">
+                  <div className="flex items-center gap-2 mb-2">
+                    <input value={g.name} onChange={(e) => updateGroupName(g.id, e.target.value)} className="min-w-0 flex-1 rounded-lg border border-gray-200 px-2.5 py-1.5 text-sm font-semibold text-gray-900 focus:border-[var(--color-primary)] focus:ring-1 focus:ring-[var(--color-primary)]/20" />
+                    <span className="shrink-0 rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-500">{g.memberIds.length}</span>
+                    <button onClick={() => removeGroup(g.id)} disabled={localGroups.length <= 1} className="shrink-0 rounded-lg p-1 text-gray-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-40"><XIcon className="h-4 w-4" /></button>
+                  </div>
+                  <div className="relative mb-2">
+                    <input value={groupSearch[g.id] || ""} onChange={(e) => setGroupSearch((prev) => ({ ...prev, [g.id]: e.target.value }))} onFocus={() => { if (blurTimerRef.current) clearTimeout(blurTimerRef.current); setFocusedGroup(g.id); }} onBlur={() => { blurTimerRef.current = setTimeout(() => setFocusedGroup((curr) => curr === g.id ? null : curr), 150); }} placeholder={`Cari nama untuk + ${g.name.replace("Kelompok ","")}`} className="w-full rounded-xl border border-gray-200 px-3 py-2 text-sm shadow-sm placeholder:text-gray-400 focus:border-[var(--color-primary)] focus:ring-2 focus:ring-[var(--color-primary)]/10" />
+                    {showDropdown && (
+                      <div className="absolute left-0 right-0 top-full z-10 mt-1 max-h-40 overflow-y-auto rounded-xl border border-gray-200 bg-white shadow-lg">
+                        {filtered.map((m) => (
+                          <button key={m.id} type="button" onMouseDown={(e) => { e.preventDefault(); addToGroup(g.id, m.id); }} className="flex w-full items-center gap-2 px-3 py-2 text-sm text-left hover:bg-[var(--color-primary-light)]">
+                            <span className="flex h-6 w-6 items-center justify-center rounded-full bg-gray-100 text-[10px] font-bold text-gray-600">{m.name[0]}</span>
+                            <span className="flex-1 truncate font-medium text-gray-900">{m.name}</span>
+                            <span className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-bold ${classBadgeStyle[m.class] || "bg-gray-100 text-gray-600"}`}>{m.class}</span>
+                          </button>
+                        ))}
+                        {filtered.length === 0 && <p className="px-3 py-2 text-center text-xs text-gray-400">Tidak ditemukan / sudah di kelompok lain</p>}
+                      </div>
+                    )}
+                  </div>
+                  {g.memberIds.length === 0 ? (
+                    <p className="rounded-xl border border-dashed border-gray-200 bg-gray-50/50 px-3 py-3 text-center text-xs text-gray-400">Belum ada anggota — ketik di atas untuk cari</p>
+                  ) : (
+                    <div className="flex flex-wrap gap-1.5 content-start">
+                      {g.memberIds.map((mid) => {
+                        const m = members.find((x) => x.id === mid);
+                        return <span key={mid} className="inline-flex items-center gap-1 rounded-full bg-[var(--color-primary-light)] px-2.5 py-1 text-xs font-medium text-[var(--color-primary)]">{m?.name || mid} <button onClick={() => removeFromGroup(g.id, mid)} className="rounded-full p-0.5 hover:bg-white/60"><XIcon className="h-3 w-3" /></button></span>;
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          {unassigned.length > 0 && (
+            <div className="rounded-xl border border-gray-200 bg-gray-50/50 px-3 py-2 flex items-center justify-between">
+              <span className="text-xs font-medium text-gray-600">Sisa belum dibagi: <span className="font-bold text-gray-900">{unassigned.length}</span> orang</span>
+              <span className="text-[11px] text-gray-400">Ketik di kotak kelompok untuk cari & tambah</span>
+            </div>
+          )}
+        </div>
+        <div className="flex items-center justify-between border-t border-gray-100 px-4 py-3 sm:px-6 sm:py-4">
+          <p className="text-xs text-gray-400">{localGroups.reduce((s,g)=>s+g.memberIds.length,0)}/{invitedMembers.length} terbagi</p>
+          <div className="flex gap-2 sm:gap-3">
+            <button onClick={onClose} className="rounded-xl border border-gray-200 px-4 py-2 sm:px-5 sm:py-2 text-sm font-medium text-gray-600 hover:bg-gray-50">Batal</button>
+            <button onClick={() => { const cleaned = localGroups.map((g) => ({ ...g, memberIds: g.memberIds.filter((id) => invitedIds.includes(id)) })); onSave(cleaned); }} className="rounded-xl bg-[var(--color-primary)] px-4 py-2 sm:px-5 sm:py-2 text-sm font-semibold text-white shadow-sm hover:bg-[var(--color-primary-hover)]">Simpan</button>
+          </div>
         </div>
       </div>
     </div>
