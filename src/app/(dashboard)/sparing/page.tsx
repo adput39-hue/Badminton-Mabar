@@ -34,7 +34,7 @@ const classColors: Record<string, string> = {
 export default function SparingPage() {
   const { items: schedules, add: addSchedule, update: updateSchedule, loaded: schedulesLoaded } = useApi<ApiSchedule>("schedules");
   const { items: members, add: addMember, update: updateMember, remove: removeMember, loaded: membersLoaded } = useApi<ApiMember>("members");
-  const { items: matches, add: addMatch, update: updateMatch, remove: removeMatch, loaded: matchesLoaded } = useApi<ApiMatch>("matches");
+  const { items: matches, add: addMatch, update: updateMatch, remove: removeMatch, loaded: matchesLoaded, refresh: refreshMatches } = useApi<ApiMatch>("matches");
   const { items: attendances, add: addAtt, remove: removeAtt, loaded: attendancesLoaded } = useApi<ApiAttendance>("attendances");
 
   const [pbName, setPbName] = useState("");
@@ -109,6 +109,7 @@ export default function SparingPage() {
   const [lokasi, setLokasi] = useState("");
   const [htm, setHtm] = useState(0);
   const [saving, setSaving] = useState(false);
+  const [savingCreate, setSavingCreate] = useState(false);
   const [firstDataLoaded, setFirstDataLoaded] = useState(false);
   const { toast } = useToast();
 
@@ -160,27 +161,35 @@ export default function SparingPage() {
   }
 
   async function handleCreate() {
-    if (!formOpponent.trim()) return;
-    const sched = await addSchedule({
-      title: `Sparing vs ${formOpponent.trim()}`,
-      date: new Date(formDate).toISOString(),
-      sparingOpponent: formOpponent.trim(),
-      logoUrl: formLogo || null,
-      status: "planned",
-    });
-    const memberIds: string[] = [];
-    for (const p of opponentPlayers) {
-      const m = await addMember({ name: p.name, class: p.class, type: "2" });
-      memberIds.push(m.id);
+    if (!formOpponent.trim() || savingCreate) return;
+    setSavingCreate(true);
+    try {
+      const sched = await addSchedule({
+        title: `Sparing vs ${formOpponent.trim()}`,
+        date: new Date(formDate).toISOString(),
+        sparingOpponent: formOpponent.trim(),
+        logoUrl: formLogo || null,
+        status: "planned",
+      });
+      const memberIds: string[] = [];
+      for (const p of opponentPlayers) {
+        const m = await addMember({ name: p.name, class: p.class, type: "2" });
+        memberIds.push(m.id);
+      }
+      if (sched && memberIds.length > 0) {
+        await updateSchedule(sched.id, { notes: JSON.stringify({ opponentMemberIds: memberIds }) });
+      }
+      toast("success", "Sparing berhasil dibuat");
+      setShowCreate(false);
+      setFormOpponent("");
+      setFormLogo("");
+      setOpponentPlayers([]);
+      if (sched) setSelSparingId(sched.id);
+    } catch (err) {
+      toast("error", "Gagal: " + (err as Error).message);
+    } finally {
+      setSavingCreate(false);
     }
-    if (sched && memberIds.length > 0) {
-      await updateSchedule(sched.id, { notes: JSON.stringify({ opponentMemberIds: memberIds }) });
-    }
-    setShowCreate(false);
-    setFormOpponent("");
-    setFormLogo("");
-    setOpponentPlayers([]);
-    if (sched) setSelSparingId(sched.id);
   }
 
   function getName(id: string) { return members.find((m) => m.id === id)?.name || "—"; }
@@ -305,7 +314,7 @@ export default function SparingPage() {
         !members.find((m) => m.id === draftOpp1) || !members.find((m) => m.id === draftOpp2)) return;
     const totalGames = draftGames.startsWith("2") ? 2 : 1;
     setPendingNewMatches((prev) => [...prev, { round: selectedRound, team1Player1Id: draftOur1, team1Player2Id: draftOur2, team2Player1Id: draftOpp1, team2Player2Id: draftOpp2, totalGames, notes: draftGames }]);
-    setDraftOur1(""); setDraftOur2(""); setDraftOpp1(""); setDraftOpp2(""); setDraftGames("1-30");
+    setDraftOur1(""); setDraftOur2(""); setDraftOpp1(""); setDraftOpp2("");
   }
 
   async function saveDraft() {
@@ -329,6 +338,7 @@ export default function SparingPage() {
           }),
         });
         if (!res.ok) throw new Error("Gagal simpan draft");
+        await refreshMatches();
       }
       if (Object.keys(pendingCourt).length > 0) {
         await Promise.all(
@@ -982,8 +992,8 @@ export default function SparingPage() {
 
               <div className="flex justify-end gap-3 pt-2">
                 <button onClick={() => { setShowCreate(false); setFormLogo(""); }} className="rounded-xl border border-gray-200 px-5 py-2.5 text-sm font-medium text-gray-600 hover:bg-gray-50">Batal</button>
-                <button onClick={handleCreate} disabled={!formOpponent.trim()}
-                  className="rounded-xl bg-[var(--color-primary)] px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-[var(--color-primary-hover)] disabled:opacity-50">Simpan Sparing</button>
+                <button onClick={handleCreate} disabled={!formOpponent.trim() || savingCreate}
+                  className="rounded-xl bg-[var(--color-primary)] px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-[var(--color-primary-hover)] disabled:opacity-50 disabled:cursor-not-allowed">{savingCreate ? "Menyimpan..." : "Simpan Sparing"}</button>
               </div>
             </div>
           </div>

@@ -76,6 +76,7 @@ export default function SparingMatchPage() {
   }, [schedulesLoaded, membersLoaded, matchesLoaded]);
 
   const liveScoresRef = useRef<Record<string, Record<string, unknown>>>({});
+  const [isSwapped, setIsSwapped] = useState(false);
   useEffect(() => {
     if (!isFirebaseConfigured()) return;
     const unsub = listenAllLiveScores((scores) => { liveScoresRef.current = scores; });
@@ -469,7 +470,7 @@ export default function SparingMatchPage() {
     } else {
       const ns1 = team === 1 ? s1 + 1 : s1;
       const ns2 = team === 2 ? s2 + 1 : s2;
-      setActiveMatch({ ...activeMatch, scoreTeam1: ns1, scoreTeam2: ns2 });
+      setActiveMatch({ ...activeMatch, scoreTeam1: ns1, scoreTeam2: ns2, lastScorer: team } as unknown as ApiMatch);
       setMatchOptimistic(activeMatch.id, { scoreTeam1: ns1, scoreTeam2: ns2, lastScorer: team });
     }
   }
@@ -511,31 +512,7 @@ export default function SparingMatchPage() {
   }
 
   function swapTeams() {
-    if (!activeMatch) return;
-    const s = activeMatch;
-    const s1 = s.scoreTeam1 || 0;
-    const s2 = s.scoreTeam2 || 0;
-    const deducedScorer = s1 > s2 ? 1 : s2 > s1 ? 2 : null;
-    const liveScorer = (s as unknown as Record<string, unknown>).lastScorer as number | null | undefined;
-    const currentScorer = liveScorer ?? deducedScorer;
-    const swappedScorer = currentScorer === 1 ? 2 : currentScorer === 2 ? 1 : null;
-    const next = {
-      ...s,
-      team1Player1Id: s.team2Player1Id, team1Player2Id: s.team2Player2Id,
-      team2Player1Id: s.team1Player1Id, team2Player2Id: s.team1Player2Id,
-      scoreTeam1: s.scoreTeam2, scoreTeam2: s.scoreTeam1,
-      scoreTeam1Game2: s.scoreTeam2Game2, scoreTeam2Game2: s.scoreTeam1Game2,
-      scoreTeam1Game3: s.scoreTeam2Game3, scoreTeam2Game3: s.scoreTeam1Game3,
-    };
-    setActiveMatch({ ...next, ...(swappedScorer !== null ? { lastScorer: swappedScorer } : {}) } as unknown as ApiMatch);
-    setMatchOptimistic(s.id, {
-      team1Player1Id: s.team2Player1Id, team1Player2Id: s.team2Player2Id,
-      team2Player1Id: s.team1Player1Id, team2Player2Id: s.team1Player2Id,
-      scoreTeam1: s.scoreTeam2, scoreTeam2: s.scoreTeam1,
-      scoreTeam1Game2: s.scoreTeam2Game2, scoreTeam2Game2: s.scoreTeam1Game2,
-      scoreTeam1Game3: s.scoreTeam2Game3, scoreTeam2Game3: s.scoreTeam1Game3,
-      ...(swappedScorer !== null ? { lastScorer: swappedScorer } : {}),
-    });
+    setIsSwapped((v) => !v);
   }
 
   async function finishMatch(drawArg?: boolean) {
@@ -675,6 +652,14 @@ export default function SparingMatchPage() {
       if (dispS2 > dispS1) return 2;
       return null;
     })();
+    const displayS1 = isSwapped ? dispS2 : dispS1;
+    const displayS2 = isSwapped ? dispS1 : dispS2;
+    const leftP1 = isSwapped ? activeMatch.team2Player1Id : activeMatch.team1Player1Id;
+    const leftP2 = isSwapped ? activeMatch.team2Player2Id : activeMatch.team1Player2Id;
+    const rightP1 = isSwapped ? activeMatch.team1Player1Id : activeMatch.team2Player1Id;
+    const rightP2 = isSwapped ? activeMatch.team1Player2Id : activeMatch.team2Player2Id;
+    const leftServe = isSwapped ? serveTeam === 2 : serveTeam === 1;
+    const rightServe = isSwapped ? serveTeam === 1 : serveTeam === 2;
 
     return (
       <>
@@ -704,24 +689,24 @@ export default function SparingMatchPage() {
 
               <div className="flex items-center justify-between mb-2">
                 <div className="flex flex-1 flex-col items-end justify-center gap-1 pr-4 text-right">
-                  <p className="text-lg font-bold text-gray-900 leading-tight">{getName(activeMatch.team1Player1Id)}</p>
-                  <p className="text-lg font-bold text-gray-900 leading-tight">{getName(activeMatch.team1Player2Id)}</p>
-                  {serveTeam === 1 && <span className="inline-flex rounded-full bg-green-500 px-2 py-0.5 text-[10px] font-bold tracking-wide text-white">SERVE</span>}
+                  <p className="text-lg font-bold text-gray-900 leading-tight">{getName(leftP1)}</p>
+                  <p className="text-lg font-bold text-gray-900 leading-tight">{getName(leftP2)}</p>
+                  {leftServe && <span className="inline-flex rounded-full bg-green-500 px-2 py-0.5 text-[10px] font-bold tracking-wide text-white">SERVE</span>}
                 </div>
-                <div className={`text-5xl font-bold tabular-nums ${dispS1 >= scoreTarget ? "text-green-600" : color.text}`}>
-                  {dispS1}
+                <div className={`text-5xl font-bold tabular-nums ${displayS1 >= scoreTarget ? "text-green-600" : color.text}`}>
+                  {displayS1}
                 </div>
                 <div className="flex flex-col items-center gap-1 px-3">
                   <span className="text-xs text-gray-300 font-bold">VS</span>
                   <button onClick={swapTeams} className="rounded-lg border border-gray-200 px-2 py-1 text-[10px] text-gray-400 hover:bg-gray-100 hover:text-gray-600" title="Tukar posisi tim">⇄</button>
                 </div>
-                <div className={`text-5xl font-bold tabular-nums ${dispS2 >= scoreTarget ? "text-green-600" : color.text}`}>
-                  {dispS2}
+                <div className={`text-5xl font-bold tabular-nums ${displayS2 >= scoreTarget ? "text-green-600" : color.text}`}>
+                  {displayS2}
                 </div>
                 <div className="flex flex-1 flex-col items-start justify-center gap-1 pl-4 text-left">
-                  <p className="text-lg font-bold text-gray-900 leading-tight">{getName(activeMatch.team2Player1Id)}</p>
-                  <p className="text-lg font-bold text-gray-900 leading-tight">{getName(activeMatch.team2Player2Id)}</p>
-                  {serveTeam === 2 && <span className="inline-flex rounded-full bg-blue-500 px-2 py-0.5 text-[10px] font-bold tracking-wide text-white">SERVE</span>}
+                  <p className="text-lg font-bold text-gray-900 leading-tight">{getName(rightP1)}</p>
+                  <p className="text-lg font-bold text-gray-900 leading-tight">{getName(rightP2)}</p>
+                  {rightServe && <span className="inline-flex rounded-full bg-blue-500 px-2 py-0.5 text-[10px] font-bold tracking-wide text-white">SERVE</span>}
                 </div>
               </div>
 
@@ -749,12 +734,12 @@ export default function SparingMatchPage() {
 
               <div className="flex justify-center gap-6">
                 <div className="flex flex-col items-center gap-3">
-                  <button onClick={() => addScore(1)} className={`flex h-20 w-20 items-center justify-center rounded-2xl ${color.bg} text-4xl font-bold text-white shadow-lg hover:brightness-110 active:scale-95 transition-all`}>+</button>
-                  <button onClick={() => subtractScore(1)} className="flex h-12 w-20 items-center justify-center rounded-xl border-2 border-gray-200 text-xl font-bold text-gray-500 shadow-sm hover:border-red-300 hover:text-red-500 hover:bg-red-50 active:scale-95 transition-all">-</button>
+                  <button onClick={() => addScore(isSwapped ? 2 : 1)} className={`flex h-20 w-20 items-center justify-center rounded-2xl ${color.bg} text-4xl font-bold text-white shadow-lg hover:brightness-110 active:scale-95 transition-all`}>+</button>
+                  <button onClick={() => subtractScore(isSwapped ? 2 : 1)} className="flex h-12 w-20 items-center justify-center rounded-xl border-2 border-gray-200 text-xl font-bold text-gray-500 shadow-sm hover:border-red-300 hover:text-red-500 hover:bg-red-50 active:scale-95 transition-all">-</button>
                 </div>
                 <div className="flex flex-col items-center gap-3">
-                  <button onClick={() => addScore(2)} className={`flex h-20 w-20 items-center justify-center rounded-2xl ${color.bg} text-4xl font-bold text-white shadow-lg hover:brightness-110 active:scale-95 transition-all`}>+</button>
-                  <button onClick={() => subtractScore(2)} className="flex h-12 w-20 items-center justify-center rounded-xl border-2 border-gray-200 text-xl font-bold text-gray-500 shadow-sm hover:border-red-300 hover:text-red-500 hover:bg-red-50 active:scale-95 transition-all">-</button>
+                  <button onClick={() => addScore(isSwapped ? 1 : 2)} className={`flex h-20 w-20 items-center justify-center rounded-2xl ${color.bg} text-4xl font-bold text-white shadow-lg hover:brightness-110 active:scale-95 transition-all`}>+</button>
+                  <button onClick={() => subtractScore(isSwapped ? 1 : 2)} className="flex h-12 w-20 items-center justify-center rounded-xl border-2 border-gray-200 text-xl font-bold text-gray-500 shadow-sm hover:border-red-300 hover:text-red-500 hover:bg-red-50 active:scale-95 transition-all">-</button>
                 </div>
               </div>
 
