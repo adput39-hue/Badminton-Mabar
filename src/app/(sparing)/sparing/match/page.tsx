@@ -512,7 +512,12 @@ export default function SparingMatchPage() {
   }
 
   function swapTeams() {
-    setIsSwapped((v) => !v);
+    if (!activeMatch) return;
+    setIsSwapped((v) => {
+      const next = !v;
+      writeLiveScore(activeMatch.id, { isSwapped: next });
+      return next;
+    });
   }
 
   async function finishMatch(drawArg?: boolean) {

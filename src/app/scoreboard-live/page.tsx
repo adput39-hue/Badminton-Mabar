@@ -944,7 +944,10 @@ export default function ScoreboardLivePage() {
                   if (s1 > s2) return 1;
                   if (s2 > s1) return 2;
                   return null;
-                })() : null;                return (
+                })() : null;
+                const isSwappedLive = !!liveScoresRef.current[live.id]?.isSwapped;
+                const displayLive = isSwappedLive ? { ...live, team1Player1Id: live.team2Player1Id, team1Player2Id: live.team2Player2Id, team2Player1Id: live.team1Player1Id, team2Player2Id: live.team1Player2Id, scoreTeam1: live.scoreTeam2, scoreTeam2: live.scoreTeam1, scoreTeam1Game2: live.scoreTeam2Game2, scoreTeam2Game2: live.scoreTeam1Game2, scoreTeam1Game3: live.scoreTeam2Game3, scoreTeam2Game3: live.scoreTeam1Game3 } as typeof live : live;
+                const displayServeTeam = isSwappedLive ? (serveTeam === 1 ? 2 : serveTeam === 2 ? 1 : null) : serveTeam;                return (
                   <div key={i} className={`relative flex min-h-[150px] min-w-0 flex-col overflow-hidden rounded-xl border-2 bg-white p-3 shadow-sm sm:min-h-[170px] sm:p-4 ${hasLive ? color.border : "border-gray-200"}`}>
                     <div className="flex items-center justify-between gap-2">
                       <h3 className={`flex items-center gap-1.5 font-bold text-gray-900 ${isFeatured ? "text-base sm:text-lg" : "text-sm sm:text-base"}`}>
@@ -983,22 +986,22 @@ export default function ScoreboardLivePage() {
                               <div className="flex items-center gap-1 sm:gap-1.5">
                                 <ShuttlecockIcon size={isFeatured ? 18 : 14} className="shrink-0 text-green-500" />
                                 <div className="min-w-0 flex-1">
-                                  <p className={`truncate font-bold text-gray-900 ${pSize}`}>{getName(live.team1Player1Id)}</p>
-                                  <p className={`truncate font-bold text-gray-900 ${pSize}`}>{getName(live.team1Player2Id)}</p>
+                                  <p className={`truncate font-bold text-gray-900 ${pSize}`}>{getName(displayLive.team1Player1Id)}</p>
+                                  <p className={`truncate font-bold text-gray-900 ${pSize}`}>{getName(displayLive.team1Player2Id)}</p>
                                 </div>
-                                {serveTeam == 1 && <span className="shrink-0 rounded-full bg-green-500 px-2 py-1 text-[9px] font-bold text-white sm:text-xs">SERVE</span>}
+                                {displayServeTeam == 1 && <span className="shrink-0 rounded-full bg-green-500 px-2 py-1 text-[9px] font-bold text-white sm:text-xs">SERVE</span>}
                               </div>
                               <div className="flex items-center justify-center">
-                                <span className={`inline-flex items-center justify-center rounded-md border border-green-300 bg-green-50 font-bold text-green-700 ${boxH} ${scoreSize}`}>{live.scoreTeam1 || 0}</span>
+                                <span className={`inline-flex items-center justify-center rounded-md border border-green-300 bg-green-50 font-bold text-green-700 ${boxH} ${scoreSize}`}>{displayLive.scoreTeam1 || 0}</span>
                               </div>
                               {isMultiGame && (
                                 <div className="flex items-center justify-center">
-                                  <span className={`inline-flex items-center justify-center rounded-md border border-green-200 bg-green-50/50 font-bold text-green-600 ${boxH} ${scoreSize}`}>{live.scoreTeam1Game2 || 0}</span>
+                                  <span className={`inline-flex items-center justify-center rounded-md border border-green-200 bg-green-50/50 font-bold text-green-600 ${boxH} ${scoreSize}`}>{displayLive.scoreTeam1Game2 || 0}</span>
                                 </div>
                               )}
                               {hasG3 && (
                                 <div className="flex items-center justify-center">
-                                  <span className={`inline-flex items-center justify-center rounded-md border border-green-200 bg-green-50/50 font-bold text-green-600 ${boxH} ${scoreSize}`}>{live.scoreTeam1Game3 || 0}</span>
+                                  <span className={`inline-flex items-center justify-center rounded-md border border-green-200 bg-green-50/50 font-bold text-green-600 ${boxH} ${scoreSize}`}>{displayLive.scoreTeam1Game3 || 0}</span>
                                 </div>
                               )}
                               <hr className="border-gray-200" style={{ gridColumn: `1 / span ${cols}` }} />
@@ -1006,22 +1009,22 @@ export default function ScoreboardLivePage() {
                               <div className="flex items-center gap-1 sm:gap-1.5">
                                 <User size={isFeatured ? 18 : 14} className="shrink-0 text-blue-500" />
                                 <div className="min-w-0 flex-1">
-                                  <p className={`truncate font-bold text-gray-900 ${pSize}`}>{getName(live.team2Player1Id)}</p>
-                                  <p className={`truncate font-bold text-gray-900 ${pSize}`}>{getName(live.team2Player2Id)}</p>
+                                  <p className={`truncate font-bold text-gray-900 ${pSize}`}>{getName(displayLive.team2Player1Id)}</p>
+                                  <p className={`truncate font-bold text-gray-900 ${pSize}`}>{getName(displayLive.team2Player2Id)}</p>
                                 </div>
-                                {serveTeam == 2 && <span className="shrink-0 rounded-full bg-blue-500 px-2 py-1 text-[9px] font-bold text-white sm:text-xs">SERVE</span>}
+                                {displayServeTeam == 2 && <span className="shrink-0 rounded-full bg-blue-500 px-2 py-1 text-[9px] font-bold text-white sm:text-xs">SERVE</span>}
                               </div>
                               <div className="flex items-center justify-center">
-                                <span className={`inline-flex items-center justify-center rounded-md border border-blue-300 bg-blue-50 font-bold text-blue-700 ${boxH} ${scoreSize}`}>{live.scoreTeam2 || 0}</span>
+                                <span className={`inline-flex items-center justify-center rounded-md border border-blue-300 bg-blue-50 font-bold text-blue-700 ${boxH} ${scoreSize}`}>{displayLive.scoreTeam2 || 0}</span>
                               </div>
                               {isMultiGame && (
                                 <div className="flex items-center justify-center">
-                                  <span className={`inline-flex items-center justify-center rounded-md border border-blue-200 bg-blue-50/50 font-bold text-blue-600 ${boxH} ${scoreSize}`}>{live.scoreTeam2Game2 || 0}</span>
+                                  <span className={`inline-flex items-center justify-center rounded-md border border-blue-200 bg-blue-50/50 font-bold text-blue-600 ${boxH} ${scoreSize}`}>{displayLive.scoreTeam2Game2 || 0}</span>
                                 </div>
                               )}
                               {hasG3 && (
                                 <div className="flex items-center justify-center">
-                                  <span className={`inline-flex items-center justify-center rounded-md border border-blue-200 bg-blue-50/50 font-bold text-blue-600 ${boxH} ${scoreSize}`}>{live.scoreTeam2Game3 || 0}</span>
+                                  <span className={`inline-flex items-center justify-center rounded-md border border-blue-200 bg-blue-50/50 font-bold text-blue-600 ${boxH} ${scoreSize}`}>{displayLive.scoreTeam2Game3 || 0}</span>
                                 </div>
                               )}
                               <hr className="border-gray-200" style={{ gridColumn: `1 / span ${cols}` }} />

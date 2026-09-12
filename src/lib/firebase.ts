@@ -33,6 +33,8 @@ export function writeLiveScore(matchId: string, data: {
   status?: string | null;
   winnerTeam?: number | null;
   isActive?: boolean | null;
+  lastScorer?: number | null;
+  isSwapped?: boolean | null;
   updatedAt?: unknown;
 }) {
   if (!isFirebaseConfigured()) return;
