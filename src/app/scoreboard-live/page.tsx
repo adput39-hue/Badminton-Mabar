@@ -27,6 +27,7 @@ export default function ScoreboardLivePage() {
   const [matches, setMatches] = useState<ApiMatch[]>([]);
   const matchesLoadedRef = useRef(false);
   const liveScoresRef = useRef<Record<string, Record<string, unknown>>>({});
+  const [, setLiveTick] = useState(0);
   useEffect(() => {
     const fromUrl = new URLSearchParams(window.location.search).get("pbId") || "";
     const pbId = JSON.parse(localStorage.getItem("user") || "{}").pbId || fromUrl;
@@ -39,7 +40,7 @@ export default function ScoreboardLivePage() {
             const live = fb[m.id];
             if (!live) return m;
             const liveStatus = (live.status as string) || m.status;
-            if (liveStatus === "completed") return { ...m, status: "completed" };
+            if (liveStatus === "completed") return { ...m, status: "completed", winnerTeam: (live.winnerTeam as number) ?? m.winnerTeam };
             return {
               ...m,
               courtNumber: (live.courtNumber as number) ?? m.courtNumber,
@@ -88,7 +89,7 @@ export default function ScoreboardLivePage() {
             const live = scores[m.id];
             if (!live) return m;
             const liveStatus = (live.status as string) || m.status;
-            if (liveStatus === "completed") return { ...m, status: "completed" };
+            if (liveStatus === "completed") return { ...m, status: "completed", winnerTeam: (live.winnerTeam as number) ?? m.winnerTeam };
             return {
               ...m,
               courtNumber: (live.courtNumber as number) ?? m.courtNumber,
