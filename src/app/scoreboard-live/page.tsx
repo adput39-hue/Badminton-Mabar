@@ -51,10 +51,10 @@ export default function ScoreboardLivePage() {
               scoreTeam2Game3: (live.scoreTeam2Game3 as number) ?? m.scoreTeam2Game3,
               status: liveStatus,
               winnerTeam: (live.winnerTeam as number) ?? m.winnerTeam,
-              team1Player1Id: (live.team1Player1Id as string) ?? m.team1Player1Id,
-              team1Player2Id: (live.team1Player2Id as string) ?? m.team1Player2Id,
-              team2Player1Id: (live.team2Player1Id as string) ?? m.team2Player1Id,
-              team2Player2Id: (live.team2Player2Id as string) ?? m.team2Player2Id,
+              team1Player1Id: (live?.team1Player1Id as string) ?? m.team1Player1Id,
+              team1Player2Id: (live?.team1Player2Id as string) ?? m.team1Player2Id,
+              team2Player1Id: (live?.team2Player1Id as string) ?? m.team2Player1Id,
+              team2Player2Id: (live?.team2Player2Id as string) ?? m.team2Player2Id,
               lastScorer: (live.lastScorer as number) ?? (m as unknown as Record<string, unknown>).lastScorer ?? null,
             };
           });
@@ -100,10 +100,10 @@ export default function ScoreboardLivePage() {
               scoreTeam2Game3: (live.scoreTeam2Game3 as number) ?? m.scoreTeam2Game3,
               status: liveStatus,
               winnerTeam: (live.winnerTeam as number) ?? m.winnerTeam,
-              team1Player1Id: (live.team1Player1Id as string) ?? m.team1Player1Id,
-              team1Player2Id: (live.team1Player2Id as string) ?? m.team1Player2Id,
-              team2Player1Id: (live.team2Player1Id as string) ?? m.team2Player1Id,
-              team2Player2Id: (live.team2Player2Id as string) ?? m.team2Player2Id,
+              team1Player1Id: (live?.team1Player1Id as string) ?? m.team1Player1Id,
+              team1Player2Id: (live?.team1Player2Id as string) ?? m.team1Player2Id,
+              team2Player1Id: (live?.team2Player1Id as string) ?? m.team2Player1Id,
+              team2Player2Id: (live?.team2Player2Id as string) ?? m.team2Player2Id,
               lastScorer: (live.lastScorer as number) ?? (m as unknown as Record<string, unknown>).lastScorer ?? null,
             };
           });
@@ -562,7 +562,7 @@ export default function ScoreboardLivePage() {
                   const hasLive = !!live;
                   const isFeatured = hasLive && i === liveIdx;
                   const serveTeam = live ? (() => {
-                    const raw = liveScoresRef.current[live.id]?.lastScorer as number | undefined;
+                    const raw = live && liveScoresRef.current[live.id]?.lastScorer as number | undefined;
                     if (raw != null) return raw;
                     const s1 = live.scoreTeam1 || 0;
                     const s2 = live.scoreTeam2 || 0;
@@ -608,8 +608,8 @@ export default function ScoreboardLivePage() {
                               <div className="flex items-center gap-1 sm:gap-1.5">
                                 <ShuttlecockIcon size={isFeatured ? 18 : 14} className="shrink-0 text-green-500" />
                                 <div className="min-w-0 flex-1">
-                                  <p className={`truncate font-bold text-gray-900 ${pSize}`}>{getName(live.team1Player1Id)}</p>
-                                  <p className={`truncate font-bold text-gray-900 ${pSize}`}>{getName(live.team1Player2Id)}</p>
+                                  <p className={`truncate font-bold text-gray-900 ${pSize}`}>{getName(live?.team1Player1Id)}</p>
+                                  <p className={`truncate font-bold text-gray-900 ${pSize}`}>{getName(live?.team1Player2Id)}</p>
                                 </div>
                                 {serveTeam == 1 && <span className="shrink-0 rounded-full bg-green-500 px-2 py-1 text-[9px] font-bold text-white sm:text-xs">SERVE</span>}
                               </div>
@@ -631,8 +631,8 @@ export default function ScoreboardLivePage() {
                               <div className="flex items-center gap-1 sm:gap-1.5">
                                 <User size={isFeatured ? 18 : 14} className="shrink-0 text-blue-500" />
                                 <div className="min-w-0 flex-1">
-                                  <p className={`truncate font-bold text-gray-900 ${pSize}`}>{getName(live.team2Player1Id)}</p>
-                                  <p className={`truncate font-bold text-gray-900 ${pSize}`}>{getName(live.team2Player2Id)}</p>
+                                  <p className={`truncate font-bold text-gray-900 ${pSize}`}>{getName(live?.team2Player1Id)}</p>
+                                  <p className={`truncate font-bold text-gray-900 ${pSize}`}>{getName(live?.team2Player2Id)}</p>
                                 </div>
                                 {serveTeam == 2 && <span className="shrink-0 rounded-full bg-blue-500 px-2 py-1 text-[9px] font-bold text-white sm:text-xs">SERVE</span>}
                               </div>
@@ -937,7 +937,7 @@ export default function ScoreboardLivePage() {
                 const hasLive = !!live;
                 const isFeatured = hasLive && i === liveIdx;
                 const serveTeam = live ? (() => {
-                  const raw = liveScoresRef.current[live.id]?.lastScorer as number | undefined;
+                  const raw = live && liveScoresRef.current[live.id]?.lastScorer as number | undefined;
                   if (raw != null) return raw;
                   const s1 = live.scoreTeam1 || 0;
                   const s2 = live.scoreTeam2 || 0;
@@ -945,8 +945,8 @@ export default function ScoreboardLivePage() {
                   if (s2 > s1) return 2;
                   return null;
                 })() : null;
-                const isSwappedLive = !!(live && liveScoresRef.current[live.id]?.isSwapped);
-                const displayLive = live && isSwappedLive ? { ...live, team1Player1Id: live.team2Player1Id, team1Player2Id: live.team2Player2Id, team2Player1Id: live.team1Player1Id, team2Player2Id: live.team1Player2Id, scoreTeam1: live.scoreTeam2, scoreTeam2: live.scoreTeam1, scoreTeam1Game2: live.scoreTeam2Game2, scoreTeam2Game2: live.scoreTeam1Game2, scoreTeam1Game3: live.scoreTeam2Game3, scoreTeam2Game3: live.scoreTeam1Game3 } as typeof live : live;
+                const isSwappedLive = !!(live && live && liveScoresRef.current[live.id]?.isSwapped);
+                const displayLive = live && isSwappedLive ? { ...live, team1Player1Id: live?.team2Player1Id, team1Player2Id: live?.team2Player2Id, team2Player1Id: live?.team1Player1Id, team2Player2Id: live?.team1Player2Id, scoreTeam1: live.scoreTeam2, scoreTeam2: live.scoreTeam1, scoreTeam1Game2: live.scoreTeam2Game2, scoreTeam2Game2: live.scoreTeam1Game2, scoreTeam1Game3: live.scoreTeam2Game3, scoreTeam2Game3: live.scoreTeam1Game3 } as typeof live : live;
                 const displayServeTeam = isSwappedLive ? (serveTeam === 1 ? 2 : serveTeam === 2 ? 1 : null) : serveTeam;                return (
                   <div key={i} className={`relative flex min-h-[150px] min-w-0 flex-col overflow-hidden rounded-xl border-2 bg-white p-3 shadow-sm sm:min-h-[170px] sm:p-4 ${hasLive ? color.border : "border-gray-200"}`}>
                     <div className="flex items-center justify-between gap-2">

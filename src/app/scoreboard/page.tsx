@@ -554,7 +554,7 @@ export default function ScoreboardPage() {
                   return null;
                 })() : null;
                 const isSwappedLive = !!currentMatch && !!liveScoresRef.current[currentMatch.id]?.isSwapped;
-                const displayMatch = currentMatch && isSwappedLive ? { ...currentMatch, team1Player1Id: currentMatch.team2Player1Id, team1Player2Id: currentMatch.team2Player2Id, team2Player1Id: currentMatch.team1Player1Id, team2Player2Id: currentMatch.team1Player2Id, scoreTeam1: currentMatch.scoreTeam2, scoreTeam2: currentMatch.scoreTeam1, scoreTeam1Game2: currentMatch.scoreTeam2Game2, scoreTeam2Game2: currentMatch.scoreTeam1Game2, scoreTeam1Game3: currentMatch.scoreTeam2Game3, scoreTeam2Game3: currentMatch.scoreTeam1Game3 } as typeof currentMatch : currentMatch;
+                const displayMatch = currentMatch && isSwappedLive ? { ...currentMatch, team1Player1Id: currentMatch?.team2Player1Id, team1Player2Id: currentMatch?.team2Player2Id, team2Player1Id: currentMatch?.team1Player1Id, team2Player2Id: currentMatch?.team1Player2Id, scoreTeam1: currentMatch.scoreTeam2, scoreTeam2: currentMatch.scoreTeam1, scoreTeam1Game2: currentMatch.scoreTeam2Game2, scoreTeam2Game2: currentMatch.scoreTeam1Game2, scoreTeam1Game3: currentMatch.scoreTeam2Game3, scoreTeam2Game3: currentMatch.scoreTeam1Game3 } as typeof currentMatch : currentMatch;
                 const displayServeTeam = isSwappedLive ? (serveTeam === 1 ? 2 : serveTeam === 2 ? 1 : null) : serveTeam;
                 const isMultiGame = currentGameMode.startsWith("2-");
                 const hasG3 = isMultiGame && ((currentMatch.scoreTeam1Game3 || 0) > 0 || (currentMatch.scoreTeam2Game3 || 0) > 0);

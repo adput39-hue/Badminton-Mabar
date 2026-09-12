@@ -651,7 +651,7 @@ export default function SparingMatchPage() {
     const color = courtColors[ci % courtColors.length];
     const serveTeam: 1 | 2 | null = (() => {
       const raw = (activeMatch as unknown as Record<string, unknown>).lastScorer as number | undefined
-        ?? (liveScoresRef.current[activeMatch.id]?.lastScorer as number | undefined);
+        ?? (activeMatch && liveScoresRef.current[activeMatch.id]?.lastScorer as number | undefined);
       if (raw === 1 || raw === 2) return raw;
       if (dispS1 > dispS2) return 1;
       if (dispS2 > dispS1) return 2;
