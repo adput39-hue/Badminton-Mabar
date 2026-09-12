@@ -945,8 +945,8 @@ export default function ScoreboardLivePage() {
                   if (s2 > s1) return 2;
                   return null;
                 })() : null;
-                const isSwappedLive = !!liveScoresRef.current[live.id]?.isSwapped;
-                const displayLive = isSwappedLive ? { ...live, team1Player1Id: live.team2Player1Id, team1Player2Id: live.team2Player2Id, team2Player1Id: live.team1Player1Id, team2Player2Id: live.team1Player2Id, scoreTeam1: live.scoreTeam2, scoreTeam2: live.scoreTeam1, scoreTeam1Game2: live.scoreTeam2Game2, scoreTeam2Game2: live.scoreTeam1Game2, scoreTeam1Game3: live.scoreTeam2Game3, scoreTeam2Game3: live.scoreTeam1Game3 } as typeof live : live;
+                const isSwappedLive = !!(live && liveScoresRef.current[live.id]?.isSwapped);
+                const displayLive = live && isSwappedLive ? { ...live, team1Player1Id: live.team2Player1Id, team1Player2Id: live.team2Player2Id, team2Player1Id: live.team1Player1Id, team2Player2Id: live.team1Player2Id, scoreTeam1: live.scoreTeam2, scoreTeam2: live.scoreTeam1, scoreTeam1Game2: live.scoreTeam2Game2, scoreTeam2Game2: live.scoreTeam1Game2, scoreTeam1Game3: live.scoreTeam2Game3, scoreTeam2Game3: live.scoreTeam1Game3 } as typeof live : live;
                 const displayServeTeam = isSwappedLive ? (serveTeam === 1 ? 2 : serveTeam === 2 ? 1 : null) : serveTeam;                return (
                   <div key={i} className={`relative flex min-h-[150px] min-w-0 flex-col overflow-hidden rounded-xl border-2 bg-white p-3 shadow-sm sm:min-h-[170px] sm:p-4 ${hasLive ? color.border : "border-gray-200"}`}>
                     <div className="flex items-center justify-between gap-2">
