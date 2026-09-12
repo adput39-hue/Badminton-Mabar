@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import Link from "next/link";
 import { useApi } from "@/lib/api-store";
 import type { ApiMatch, ApiSchedule, ApiMember, ApiAttendance } from "@/lib/api-types";
@@ -8,7 +8,7 @@ import { Swords, Plus, X, Trash2, Pencil, ExternalLink, XCircle, Check } from "l
 import { useToast } from "@/components/toast";
 import { LoadingSpinner } from "@/components/loading-spinner";
 import { compressImage } from "@/lib/compress-image";
-import { todayDateOnly } from "@/lib/utils";
+import { toDateOnly, todayDateOnly } from "@/lib/utils";
 
 function getOpponentMemberIds(schedule: ApiSchedule): string[] {
   if (!schedule.notes) return [];
@@ -58,6 +58,7 @@ export default function SparingPage() {
   const [playerClass, setPlayerClass] = useState("");
   const [editPlayerIdx, setEditPlayerIdx] = useState<number | null>(null);
   const [selSparingId, setSelSparingId] = useState<string | null>(null);
+  const [showAllSparing, setShowAllSparing] = useState(false);
 
   function handleFormLogoUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -72,7 +73,7 @@ export default function SparingPage() {
   const [pendingOpponents, setPendingOpponents] = useState<{ name: string; class: string }[]>([]);
   const [showAddOur, setShowAddOur] = useState(false);
   const [showAddOpp, setShowAddOpp] = useState(false);
-  const [tab, setTab] = useState<"pengaturan" | "draft">("pengaturan");
+  const [tab, setTab] = useState<"pengaturan" | "pasangan" | "draft">("pengaturan");
   const [draftOur1, setDraftOur1] = useState("");
   const [draftOur2, setDraftOur2] = useState("");
   const [draftOpp1, setDraftOpp1] = useState("");
@@ -84,6 +85,9 @@ export default function SparingPage() {
   const [editMatchId, setEditMatchId] = useState<string | null>(null);
   const [editSparingName, setEditSparingName] = useState("");
   const [isEditingSparing, setIsEditingSparing] = useState(false);
+  const [editSparingDate, setEditSparingDate] = useState("");
+  const [isEditingSparingDate, setIsEditingSparingDate] = useState(false);
+  const [savingDate, setSavingDate] = useState(false);
   const [editPendingIdx, setEditPendingIdx] = useState<number | null>(null);
   const [editMatchOur1, setEditMatchOur1] = useState("");
   const [editMatchOur2, setEditMatchOur2] = useState("");
@@ -110,8 +114,66 @@ export default function SparingPage() {
   const [htm, setHtm] = useState(0);
   const [saving, setSaving] = useState(false);
   const [savingCreate, setSavingCreate] = useState(false);
+  type Pair = { id: string; p1: string; p2: string };
+  const [pairsOur, setPairsOur] = useState<Pair[]>([]);
+  const [pairsOpp, setPairsOpp] = useState<Pair[]>([]);
+  const [pairOurP1, setPairOurP1] = useState("");
+  const [pairOurP2, setPairOurP2] = useState("");
+  const [pairOppP1, setPairOppP1] = useState("");
+  const [pairOppP2, setPairOppP2] = useState("");
+  const [editingPairOur, setEditingPairOur] = useState<string | null>(null);
+  const [editingPairOpp, setEditingPairOpp] = useState<string | null>(null);
+  const [showPickOur, setShowPickOur] = useState(false);
+  const [showPickOpp, setShowPickOpp] = useState(false);
   const [firstDataLoaded, setFirstDataLoaded] = useState(false);
+  const pairsLoadedRef = useRef(false);
   const { toast } = useToast();
+
+  useEffect(() => {
+    if (!selSparingId) return;
+    try {
+      const raw = localStorage.getItem(`sparing-pairs-${selSparingId}`);
+      if (raw) {
+        const data = JSON.parse(raw) as { pairsOur?: Pair[]; pairsOpp?: Pair[] };
+        if (data.pairsOur) {
+          // eslint-disable-next-line react-hooks/set-state-in-effect
+          setPairsOur(data.pairsOur);
+        }
+        if (data.pairsOpp) {
+          // eslint-disable-next-line react-hooks/set-state-in-effect
+          setPairsOpp(data.pairsOpp);
+        }
+      } else {
+        setPairsOur([]); setPairsOpp([]);
+      }
+    } catch {}
+    pairsLoadedRef.current = true;
+  }, [selSparingId]);
+  useEffect(() => {
+    if (!selSparingId || !pairsLoadedRef.current) return;
+    try { localStorage.setItem(`sparing-pairs-${selSparingId}`, JSON.stringify({ pairsOur, pairsOpp })); } catch {}
+  }, [pairsOur, pairsOpp, selSparingId]);
+
+  function savePairOur() {
+    if (!pairOurP1 || !pairOurP2 || pairOurP1 === pairOurP2) { toast("error", "Pilih 2 pemain berbeda"); return; }
+    if (editingPairOur) {
+      setPairsOur((prev) => prev.map((p) => p.id === editingPairOur ? { ...p, p1: pairOurP1, p2: pairOurP2 } : p));
+      setEditingPairOur(null);
+    } else {
+      setPairsOur((prev) => [...prev, { id: `pair-our-${Date.now()}`, p1: pairOurP1, p2: pairOurP2 }]);
+    }
+    setPairOurP1(""); setPairOurP2("");
+  }
+  function savePairOpp() {
+    if (!pairOppP1 || !pairOppP2 || pairOppP1 === pairOppP2) { toast("error", "Pilih 2 pemain berbeda"); return; }
+    if (editingPairOpp) {
+      setPairsOpp((prev) => prev.map((p) => p.id === editingPairOpp ? { ...p, p1: pairOppP1, p2: pairOppP2 } : p));
+      setEditingPairOpp(null);
+    } else {
+      setPairsOpp((prev) => [...prev, { id: `pair-opp-${Date.now()}`, p1: pairOppP1, p2: pairOppP2 }]);
+    }
+    setPairOppP1(""); setPairOppP2("");
+  }
 
   useEffect(() => {
     if (schedulesLoaded && membersLoaded && matchesLoaded && attendancesLoaded && !firstDataLoaded) {
@@ -124,6 +186,11 @@ export default function SparingPage() {
   const sparings = useMemo(() =>
     schedules.filter((s) => s.sparingOpponent).sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()),
   [schedules]);
+  const filteredSparings = useMemo(() => {
+    if (showAllSparing) return sparings;
+    const today = todayDateOnly();
+    return sparings.filter((s) => toDateOnly(s.date) >= today);
+  }, [sparings, showAllSparing]);
 
   const internalMembers = useMemo(() => members.filter((m) => m.type === "1" || !m.type), [members]);
   const externalMembers = useMemo(() => members.filter((m) => m.type === "2"), [members]);
@@ -401,6 +468,19 @@ export default function SparingPage() {
     setIsEditingSparing(false);
     setEditSparingName("");
   }
+  async function saveSparingDate() {
+    if (!selectedSparing || !editSparingDate || savingDate) return;
+    setSavingDate(true);
+    try {
+      await updateSchedule(selectedSparing.id, { date: new Date(editSparingDate).toISOString() });
+      toast("success", "Tanggal sparing diperbarui");
+      setIsEditingSparingDate(false);
+    } catch (err) {
+      toast("error", "Gagal: " + (err as Error).message);
+    } finally {
+      setSavingDate(false);
+    }
+  }
 
   function addNewOpponent() {
     if (!newOppName.trim() || !newOppClass) return;
@@ -445,8 +525,19 @@ export default function SparingPage() {
           <p className="mt-3 text-sm text-gray-500">Belum ada sparing</p>
         </div>
       ) : (
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {sparings.map((s) => {
+        <>
+          <div className="mb-3 flex items-center justify-between">
+            <p className="text-xs text-gray-500">{showAllSparing ? `${sparings.length} total` : `${filteredSparings.length} mendatang`} · <span className="text-gray-400">{showAllSparing ? "semua" : "hari ini & ke depan"}</span></p>
+            <button onClick={() => setShowAllSparing((v) => !v)} className="rounded-full border border-gray-200 bg-white px-3 py-1 text-xs font-medium text-gray-600 hover:bg-gray-50">{showAllSparing ? "Hanya mendatang" : "Tampilkan semua"}</button>
+          </div>
+          {filteredSparings.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-gray-200 bg-gray-50/50 px-6 py-10 text-center">
+              <p className="text-sm text-gray-500">Tidak ada sparing mendatang</p>
+              <button onClick={() => setShowAllSparing(true)} className="mt-2 text-xs font-medium text-[var(--color-primary)] hover:underline">Lihat semua ({sparings.length})</button>
+            </div>
+          ) : (
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {filteredSparings.map((s) => {
             const extCount = getOpponentMemberIds(s).length;
             const isCompleted = s.status === "completed";
             return (
@@ -462,6 +553,8 @@ export default function SparingPage() {
             );
           })}
         </div>
+          )}
+        </>
       )}
 
       {/* Selected Sparing Detail */}
@@ -481,7 +574,15 @@ export default function SparingPage() {
                 <>
                   <div>
                     <h2 className="text-lg font-bold text-gray-900">{pbName || "Sparing"} vs {selectedSparing.sparingOpponent}</h2>
-                    <p className="text-sm text-gray-500">{new Date(selectedSparing.date).toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" })}</p>
+                    {isEditingSparingDate ? (
+                      <div className="flex items-center gap-2 mt-1">
+                        <input type="date" value={editSparingDate} onChange={(e) => setEditSparingDate(e.target.value)} className="rounded-lg border border-gray-300 px-2 py-1 text-sm focus:border-[var(--color-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]" />
+                        <button onClick={saveSparingDate} disabled={savingDate || !editSparingDate} className="rounded-lg bg-[var(--color-primary)] px-2.5 py-1 text-xs font-semibold text-white disabled:opacity-50">{savingDate ? "..." : "Simpan"}</button>
+                        <button onClick={() => setIsEditingSparingDate(false)} className="rounded-lg border border-gray-200 px-2.5 py-1 text-xs text-gray-600 hover:bg-gray-50">Batal</button>
+                      </div>
+                    ) : (
+                      <p className="flex items-center gap-1.5 text-sm text-gray-500">{new Date(selectedSparing.date).toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" })} <button onClick={() => { setEditSparingDate(toDateOnly(selectedSparing.date)); setIsEditingSparingDate(true); }} className="rounded p-1 text-gray-400 hover:bg-gray-100 hover:text-blue-600"><Pencil className="h-3 w-3" /></button></p>
+                    )}
                   </div>
                   <button onClick={() => { setEditSparingName(selectedSparing.sparingOpponent || ""); setIsEditingSparing(true); }} className="rounded-lg p-1.5 text-gray-400 hover:bg-gray-100 hover:text-blue-600"><Pencil className="h-4 w-4" /></button>
                 </>
@@ -500,10 +601,75 @@ export default function SparingPage() {
           {/* Tab bar */}
           <div className="mb-6 flex gap-1 border-b border-gray-200">
             <button onClick={() => setTab("pengaturan")} className={`px-4 py-2.5 text-sm font-medium transition-colors ${tab === "pengaturan" ? "border-b-2 border-[var(--color-primary)] text-[var(--color-primary)]" : "text-gray-500 hover:text-gray-700"}`}>Pengaturan</button>
+            <button onClick={() => setTab("pasangan")} className={`px-4 py-2.5 text-sm font-medium transition-colors ${tab === "pasangan" ? "border-b-2 border-[var(--color-primary)] text-[var(--color-primary)]" : "text-gray-500 hover:text-gray-700"}`}>Draft Pasangan</button>
             <button onClick={() => setTab("draft")} className={`px-4 py-2.5 text-sm font-medium transition-colors ${tab === "draft" ? "border-b-2 border-[var(--color-primary)] text-[var(--color-primary)]" : "text-gray-500 hover:text-gray-700"}`}>Draft Pertandingan</button>
           </div>
 
           {/* Tab content */}
+          {tab === "pasangan" && (
+            <div className="mb-6 rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
+              <h3 className="text-sm font-bold text-gray-800">Draft Pasangan <span className="text-xs font-normal text-gray-400">(referensi — bisa edit/hapus)</span></h3>
+              <p className="mt-1 text-xs text-gray-400">Buat pasangan 2 orang untuk PB Kita & PB Lawan, nanti pakai langsung di Draft Pertandingan.</p>
+              <div className="mt-4 grid gap-4 md:grid-cols-2">
+                {/* PB Kita */}
+                <div className="rounded-xl border border-gray-200 p-4">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-gray-600 mb-2">PB Kita — {pbName || "Kita"}</h4>
+                  <div className="flex flex-col gap-2 sm:flex-row">
+                    <select value={pairOurP1} onChange={(e) => setPairOurP1(e.target.value)} className="w-full rounded-lg border border-gray-200 px-2 py-2 text-sm focus:border-[var(--color-primary)] focus:ring-2 focus:ring-[var(--color-primary)]/10">
+                      <option value="">Pemain 1</option>
+                      {ourAvailable.map((m) => <option key={m.id} value={m.id}>{m.name} ({m.class})</option>)}
+                    </select>
+                    <select value={pairOurP2} onChange={(e) => setPairOurP2(e.target.value)} className="w-full rounded-lg border border-gray-200 px-2 py-2 text-sm focus:border-[var(--color-primary)] focus:ring-2 focus:ring-[var(--color-primary)]/10">
+                      <option value="">Pemain 2</option>
+                      {ourAvailable.filter((m) => m.id !== pairOurP1).map((m) => <option key={m.id} value={m.id}>{m.name} ({m.class})</option>)}
+                    </select>
+                  </div>
+                  <button onClick={savePairOur} disabled={!pairOurP1 || !pairOurP2 || pairOurP1 === pairOurP2} className="mt-2 w-full rounded-xl bg-[var(--color-primary)] px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-[var(--color-primary-hover)] disabled:opacity-50">{editingPairOur ? "Update Pasangan" : "Simpan Pasangan"}</button>
+                  {editingPairOur && <button onClick={() => { setEditingPairOur(null); setPairOurP1(""); setPairOurP2(""); }} className="mt-1 w-full rounded-xl border border-gray-200 px-4 py-1.5 text-xs text-gray-600 hover:bg-gray-50">Batal Edit</button>}
+                  <div className="mt-3 space-y-1.5 max-h-[180px] overflow-y-auto">
+                    {pairsOur.length === 0 ? <p className="text-center text-xs text-gray-400 py-2">Belum ada pasangan</p> : pairsOur.map((p) => (
+                      <div key={p.id} className="flex items-center justify-between rounded-lg border border-gray-100 bg-gray-50/50 px-3 py-2">
+                        <span className="text-sm font-medium text-gray-800">{getName(p.p1)} & {getName(p.p2)}</span>
+                        <div className="flex gap-1">
+                          <button onClick={() => { setDraftOur1(p.p1); setDraftOur2(p.p2); setTab("draft"); toast("success", "Pasangan Kita dipakai di Draft"); }} title="Pakai di Draft" className="rounded p-1 text-[var(--color-primary)] hover:bg-white"><Plus className="h-3.5 w-3.5" /></button>
+                          <button onClick={() => { setPairOurP1(p.p1); setPairOurP2(p.p2); setEditingPairOur(p.id); }} className="rounded p-1 text-gray-400 hover:text-blue-600"><Pencil className="h-3.5 w-3.5" /></button>
+                          <button onClick={() => setPairsOur((prev) => prev.filter((x) => x.id !== p.id))} className="rounded p-1 text-gray-400 hover:text-red-500"><Trash2 className="h-3.5 w-3.5" /></button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+                {/* PB Lawan */}
+                <div className="rounded-xl border border-gray-200 p-4">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-gray-600 mb-2">PB Lawan — {selectedSparing.sparingOpponent}</h4>
+                  <div className="flex flex-col gap-2 sm:flex-row">
+                    <select value={pairOppP1} onChange={(e) => setPairOppP1(e.target.value)} className="w-full rounded-lg border border-gray-200 px-2 py-2 text-sm focus:border-[var(--color-primary)] focus:ring-2 focus:ring-[var(--color-primary)]/10">
+                      <option value="">Pemain 1</option>
+                      {oppAvailable.map((m) => <option key={m.id} value={m.id}>{m.name} ({m.class})</option>)}
+                    </select>
+                    <select value={pairOppP2} onChange={(e) => setPairOppP2(e.target.value)} className="w-full rounded-lg border border-gray-200 px-2 py-2 text-sm focus:border-[var(--color-primary)] focus:ring-2 focus:ring-[var(--color-primary)]/10">
+                      <option value="">Pemain 2</option>
+                      {oppAvailable.filter((m) => m.id !== pairOppP1).map((m) => <option key={m.id} value={m.id}>{m.name} ({m.class})</option>)}
+                    </select>
+                  </div>
+                  <button onClick={savePairOpp} disabled={!pairOppP1 || !pairOppP2 || pairOppP1 === pairOppP2} className="mt-2 w-full rounded-xl bg-[var(--color-primary)] px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-[var(--color-primary-hover)] disabled:opacity-50">{editingPairOpp ? "Update Pasangan" : "Simpan Pasangan"}</button>
+                  {editingPairOpp && <button onClick={() => { setEditingPairOpp(null); setPairOppP1(""); setPairOppP2(""); }} className="mt-1 w-full rounded-xl border border-gray-200 px-4 py-1.5 text-xs text-gray-600 hover:bg-gray-50">Batal Edit</button>}
+                  <div className="mt-3 space-y-1.5 max-h-[180px] overflow-y-auto">
+                    {pairsOpp.length === 0 ? <p className="text-center text-xs text-gray-400 py-2">Belum ada pasangan</p> : pairsOpp.map((p) => (
+                      <div key={p.id} className="flex items-center justify-between rounded-lg border border-gray-100 bg-gray-50/50 px-3 py-2">
+                        <span className="text-sm font-medium text-gray-800">{getName(p.p1)} & {getName(p.p2)}</span>
+                        <div className="flex gap-1">
+                          <button onClick={() => { setDraftOpp1(p.p1); setDraftOpp2(p.p2); setTab("draft"); toast("success", "Pasangan Lawan dipakai di Draft"); }} title="Pakai di Draft" className="rounded p-1 text-[var(--color-primary)] hover:bg-white"><Plus className="h-3.5 w-3.5" /></button>
+                          <button onClick={() => { setPairOppP1(p.p1); setPairOppP2(p.p2); setEditingPairOpp(p.id); }} className="rounded p-1 text-gray-400 hover:text-blue-600"><Pencil className="h-3.5 w-3.5" /></button>
+                          <button onClick={() => setPairsOpp((prev) => prev.filter((x) => x.id !== p.id))} className="rounded p-1 text-gray-400 hover:text-red-500"><Trash2 className="h-3.5 w-3.5" /></button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
           {tab === "pengaturan" && (
           <div>
           {/* Settings bar */}
@@ -877,7 +1043,21 @@ export default function SparingPage() {
               <div className="grid gap-6 md:grid-cols-2">
                 {/* Our Team */}
                   <div>
-                    <label className="block text-xs font-medium text-gray-500 mb-2">Pemain Kita</label>
+                    <div className="flex items-center justify-between mb-2">
+                      <label className="block text-xs font-medium text-gray-500">Pemain Kita</label>
+                      <button onClick={() => setShowPickOur((v) => !v)} className="rounded-full border border-gray-200 bg-white px-2.5 py-1 text-[11px] font-medium text-gray-600 hover:bg-gray-50">{showPickOur ? "Tutup" : `Pilih Pasangan (${pairsOur.length})`}</button>
+                    </div>
+                    {showPickOur && (
+                      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 px-4 backdrop-blur-sm" onClick={() => setShowPickOur(false)}>
+                        <div onClick={(e) => e.stopPropagation()} className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-2xl">
+                          <div className="flex items-center justify-between mb-3">
+                            <h4 className="text-sm font-bold text-gray-800">Pilih Pasangan Kita</h4>
+                            <button onClick={() => setShowPickOur(false)} className="rounded-lg p-1 text-gray-400 hover:bg-gray-100"><X className="h-4 w-4" /></button>
+                          </div>
+                          {pairsOur.length === 0 ? <p className="text-center text-xs text-gray-400 py-6">Belum ada — buat di tab Draft Pasangan</p> : <div className="flex flex-wrap gap-1.5 max-h-[60vh] overflow-y-auto">{pairsOur.map((p) => <button key={p.id} onClick={() => { setDraftOur1(p.p1); setDraftOur2(p.p2); setShowPickOur(false); }} className={`rounded-full px-3 py-1.5 text-xs font-medium border ${draftOur1===p.p1 && draftOur2===p.p2 ? "bg-[var(--color-primary)] text-white border-[var(--color-primary)]" : "bg-white border-gray-200 text-gray-700 hover:bg-gray-50"}`}>{getName(p.p1)} & {getName(p.p2)}</button>)}</div>}
+                        </div>
+                      </div>
+                    )}
                     <div className="flex flex-col gap-2 sm:flex-row sm:gap-2">
                       <select value={draftOur1} onChange={(e) => setDraftOur1(e.target.value)}
                         className="w-full rounded-lg border border-gray-200 px-2 py-2 text-sm focus:border-[var(--color-primary)] focus:ring-2 focus:ring-[var(--color-primary)]/10 sm:w-1/2">
@@ -898,7 +1078,21 @@ export default function SparingPage() {
 
                   {/* Opponent Team */}
                   <div>
-                    <label className="block text-xs font-medium text-gray-500 mb-2">Pemain {selectedSparing.sparingOpponent}</label>
+                    <div className="flex items-center justify-between mb-2">
+                      <label className="block text-xs font-medium text-gray-500">Pemain {selectedSparing.sparingOpponent}</label>
+                      <button onClick={() => setShowPickOpp((v) => !v)} className="rounded-full border border-gray-200 bg-white px-2.5 py-1 text-[11px] font-medium text-gray-600 hover:bg-gray-50">{showPickOpp ? "Tutup" : `Pilih Pasangan (${pairsOpp.length})`}</button>
+                    </div>
+                    {showPickOpp && (
+                      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 px-4 backdrop-blur-sm" onClick={() => setShowPickOpp(false)}>
+                        <div onClick={(e) => e.stopPropagation()} className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-2xl">
+                          <div className="flex items-center justify-between mb-3">
+                            <h4 className="text-sm font-bold text-gray-800">Pilih Pasangan Lawan</h4>
+                            <button onClick={() => setShowPickOpp(false)} className="rounded-lg p-1 text-gray-400 hover:bg-gray-100"><X className="h-4 w-4" /></button>
+                          </div>
+                          {pairsOpp.length === 0 ? <p className="text-center text-xs text-gray-400 py-6">Belum ada — buat di tab Draft Pasangan</p> : <div className="flex flex-wrap gap-1.5 max-h-[60vh] overflow-y-auto">{pairsOpp.map((p) => <button key={p.id} onClick={() => { setDraftOpp1(p.p1); setDraftOpp2(p.p2); setShowPickOpp(false); }} className={`rounded-full px-2.5 py-1 text-xs font-medium border ${draftOpp1===p.p1 && draftOpp2===p.p2 ? "bg-[var(--color-primary)] text-white border-[var(--color-primary)]" : "bg-white border-gray-200 text-gray-700 hover:bg-gray-50"}`}>{getName(p.p1)} & {getName(p.p2)}</button>)}</div>}
+                        </div>
+                      </div>
+                    )}
                     <div className="flex flex-col gap-2 sm:flex-row sm:gap-2">
                       <select value={draftOpp1} onChange={(e) => setDraftOpp1(e.target.value)}
                         className="w-full rounded-lg border border-gray-200 px-2 py-2 text-sm focus:border-[var(--color-primary)] focus:ring-2 focus:ring-[var(--color-primary)]/10 sm:w-1/2">
