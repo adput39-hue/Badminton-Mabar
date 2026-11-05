@@ -25,6 +25,7 @@ export const metadata: Metadata = {
   description: "Aplikasi manajemen main badminton bareng",
 };
 
+// Build trigger: 2026-11-05 10:44
 export default function RootLayout({
   children,
 }: Readonly<{
