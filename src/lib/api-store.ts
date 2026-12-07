@@ -1,7 +1,58 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { getClientPbId } from "@/lib/tenant";
 
-async function apiFetch<T>(url: string, options?: RequestInit): Promise<T> {
+/* ------------------------------------------------------------------ */
+/* Cache GET + dedupe request                                          */
+/* Tujuan: pindah-pindah halaman tidak memanggil API berulang kali.     */
+/* Data tetap segar karena TTL pendek & polling bypass.                 */
+/* ------------------------------------------------------------------ */
+const CACHE_TTL_MS = 15000;
+type CacheEntry = { data: unknown; ts: number };
+const getCache = new Map<string, CacheEntry>();
+const inflight = new Map<string, Promise<unknown>>();
+
+function cacheKey(url: string) {
+  return `${getClientPbId() || "default"}|${url}`;
+}
+
+function readCache<T>(url: string): T | null {
+  const entry = getCache.get(cacheKey(url));
+  if (!entry) return null;
+  if (Date.now() - entry.ts > CACHE_TTL_MS) return null;
+  return entry.data as T;
+}
+
+function writeCache(url: string, data: unknown) {
+  getCache.set(cacheKey(url), { data, ts: Date.now() });
+}
+
+/** Hapus cache. Tanpa argumen = semua cache (dipakai setelah mutation). */
+export function clearApiCache(urlPrefix?: string) {
+  if (!urlPrefix) { getCache.clear(); return; }
+  for (const key of [...getCache.keys()]) {
+    if (key.includes(urlPrefix)) getCache.delete(key);
+  }
+}
+
+async function cachedGet<T>(url: string, force = false): Promise<T> {
+  const key = cacheKey(url);
+  if (!force) {
+    const hit = readCache<T>(url);
+    if (hit !== null) return hit;
+    const pending = inflight.get(key);
+    if (pending) return pending as Promise<T>;
+  }
+  const promise = apiFetch<T>(url)
+    .then((data) => {
+      writeCache(url, data);
+      return data;
+    })
+    .finally(() => { inflight.delete(key); });
+  inflight.set(key, promise);
+  return promise;
+}
+
+export async function apiFetch<T>(url: string, options?: RequestInit): Promise<T> {
   const pbId = getClientPbId();
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (pbId) headers["x-pb-id"] = pbId;
@@ -20,13 +71,13 @@ async function apiFetch<T>(url: string, options?: RequestInit): Promise<T> {
 }
 
 export function useApi<T extends { id: string }>(resource: string, query = "", refreshMs = 0) {
-  const [items, setItems] = useState<T[]>([]);
-  const [loaded, setLoaded] = useState(false);
   const url = `/api/${resource}${query}`;
+  const [items, setItems] = useState<T[]>(() => readCache<T[]>(url) || []);
+  const [loaded, setLoaded] = useState(() => readCache<T[]>(url) !== null);
 
-  const fetchData = useCallback(async () => {
+  const fetchData = useCallback(async (force = false) => {
     try {
-      const data = await apiFetch<T[]>(url);
+      const data = await cachedGet<T[]>(url, force);
       setItems(data);
       return data;
     } catch (err) {
@@ -38,16 +89,16 @@ export function useApi<T extends { id: string }>(resource: string, query = "", r
   }, [url]);
 
   useEffect(() => {
-    fetchData();
+    fetchData(readCache<T[]>(url) === null);
     if (refreshMs <= 0) return;
-    const poll = setInterval(fetchData, refreshMs);
-    const onVisible = () => { if (document.visibilityState === "visible") fetchData(); };
+    const poll = setInterval(() => { if (document.visibilityState === "visible") fetchData(true); }, refreshMs);
+    const onVisible = () => { if (document.visibilityState === "visible") fetchData(true); };
     document.addEventListener("visibilitychange", onVisible);
     return () => { clearInterval(poll); document.removeEventListener("visibilitychange", onVisible); };
   }, [fetchData, refreshMs]);
 
   const refresh = useCallback(async () => {
-    return fetchData();
+    return fetchData(true);
   }, [fetchData]);
 
   const add = useCallback(
@@ -119,18 +170,19 @@ export interface ControlData {
   matches: import("./api-types").ApiMatch[];
   tournaments: import("./api-types").ApiTournament[];
   teams: import("./api-types").ApiTeam[];
+  attendances: import("./api-types").ApiAttendance[];
 }
 
 export function useControlData(refreshMs = 60000) {
-  const [data, setData] = useState<ControlData>({ schedules: [], members: [], matches: [], tournaments: [], teams: [] });
-  const [loaded, setLoaded] = useState(false);
+  const [data, setData] = useState<ControlData>(() => readCache<ControlData>("/api/control-data") || { schedules: [], members: [], matches: [], tournaments: [], teams: [], attendances: [] });
+  const [loaded, setLoaded] = useState(() => readCache<ControlData>("/api/control-data") !== null);
   const timerRef = useRef<ReturnType<typeof setInterval>>(undefined);
   const fetchSeqRef = useRef(0);
 
-  const fetchData = useCallback(async () => {
+  const fetchData = useCallback(async (force = false) => {
     const seq = ++fetchSeqRef.current;
     try {
-      const result = await apiFetch<ControlData>("/api/control-data");
+      const result = await cachedGet<ControlData>("/api/control-data", force);
       if (seq === fetchSeqRef.current) setData(result);
       return result;
     } catch (err) {
@@ -142,11 +194,14 @@ export function useControlData(refreshMs = 60000) {
   }, []);
 
   useEffect(() => {
-    fetchData();
+    fetchData(readCache<ControlData>("/api/control-data") === null);
     if (refreshMs <= 0) return;
-    timerRef.current = setInterval(fetchData, refreshMs);
+    timerRef.current = setInterval(() => { if (document.visibilityState === "visible") fetchData(true); }, refreshMs);
     return () => { if (timerRef.current) clearInterval(timerRef.current); };
   }, [fetchData, refreshMs]);
 
-  return { ...data, loaded, refresh: fetchData };
+  // "Refresh" selalu memaksa request baru (konsisten dengan useApi.refresh).
+  const refresh = useCallback(() => fetchData(true), [fetchData]);
+
+  return { ...data, loaded, refresh };
 }

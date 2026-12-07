@@ -29,6 +29,7 @@ model Pb {
   kasMutasis     KasMutasi[]
   labaRugis      LabaRugi[]
   tournaments    Tournament[]
+  internalTournaments InternalTournament[]
 
   @@map("pb")
 }
@@ -227,6 +228,7 @@ model Match {
   totalGames     Int           @default(1) @map("total_games")
   winnerTeam     Int?          @map("winner_team")
   cockCount      Int?          @map("cock_count")
+  revision       Int           @default(0)
   status         String        @default("scheduled")
   notes          String?
   createdAt      DateTime      @default(now()) @map("created_at")
@@ -389,4 +391,103 @@ model LabaRugi {
   @@unique([scheduleId])
   @@index([pbId])
   @@map("laba_rugi")
+}
+
+/* ============================================================ */
+/* Turnamen Internal (Turn Int) - mandiri, tidak memakai members   */
+/* ============================================================ */
+
+model InternalTournament {
+  id          String   @id @default(uuid())
+  pbId        String   @map("pb_id")
+  name        String
+  eventDate   String   @default("") @map("event_date")
+  targetScore Int      @default(30) @map("target_score")
+  courtCount  Int      @default(4) @map("court_count")
+  roundCount  Int      @default(9) @map("round_count")
+  winPoints   Int      @default(3) @map("win_points")
+  lossPoints  Int      @default(0) @map("loss_points")
+  status      String   @default("active")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  pb      Pb               @relation(fields: [pbId], references: [id], onDelete: Cascade)
+  teams   InternalTeam[]
+  players InternalPlayer[]
+  matches InternalMatch[]
+
+  @@index([pbId])
+  @@map("internal_tournaments")
+}
+
+model InternalTeam {
+  id           String   @id @default(uuid())
+  tournamentId String   @map("tournament_id")
+  name         String
+  color        String   @default("#0d9488")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  tournament   InternalTournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  players      InternalPlayer[]
+  side1Matches InternalMatch[]    @relation("internal_team1")
+  side2Matches InternalMatch[]    @relation("internal_team2")
+
+  @@index([tournamentId])
+  @@map("internal_teams")
+}
+
+model InternalPlayer {
+  id           String   @id @default(uuid())
+  tournamentId String   @map("tournament_id")
+  teamId       String   @map("team_id")
+  name         String
+  class        String   @default("D")
+  gender       String   @default("L")
+  note         String?
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  tournament    InternalTournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  team          InternalTeam       @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  side1AMatches InternalMatch[]    @relation("internal_p1a")
+  side1BMatches InternalMatch[]    @relation("internal_p1b")
+  side2AMatches InternalMatch[]    @relation("internal_p2a")
+  side2BMatches InternalMatch[]    @relation("internal_p2b")
+
+  @@index([tournamentId])
+  @@index([teamId])
+  @@map("internal_players")
+}
+
+model InternalMatch {
+  id           String   @id @default(uuid())
+  tournamentId String   @map("tournament_id")
+  round        Int      @default(1)
+  court        Int      @default(1)
+  team1Id      String?  @map("team1_id")
+  team2Id      String?  @map("team2_id")
+  p1aId        String?  @map("p1a_id")
+  p1bId        String?  @map("p1b_id")
+  p2aId        String?  @map("p2a_id")
+  p2bId        String?  @map("p2b_id")
+  category1    String?  @map("category_1")
+  category2    String?  @map("category_2")
+  score1       Int?     @map("score_1")
+  score2       Int?     @map("score_2")
+  winnerTeam   Int?     @map("winner_team")
+  status       String   @default("BELUM LENGKAP")
+  note         String?
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  tournament InternalTournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  team1      InternalTeam?   @relation("internal_team1", fields: [team1Id], references: [id], onDelete: SetNull)
+  team2      InternalTeam?   @relation("internal_team2", fields: [team2Id], references: [id], onDelete: SetNull)
+  p1a        InternalPlayer? @relation("internal_p1a", fields: [p1aId], references: [id], onDelete: SetNull)
+  p1b        InternalPlayer? @relation("internal_p1b", fields: [p1bId], references: [id], onDelete: SetNull)
+  p2a        InternalPlayer? @relation("internal_p2a", fields: [p2aId], references: [id], onDelete: SetNull)
+  p2b        InternalPlayer? @relation("internal_p2b", fields: [p2bId], references: [id], onDelete: SetNull)
+
+  @@index([tournamentId])
+  @@index([round, court])
+  @@map("internal_matches")
 }

@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import bcrypt from "bcryptjs";
-import { broadcast, subscribe } from "@/lib/sse-events";
 import { toDateOnly, todayDateOnly } from "@/lib/utils";
 import { getHtmRate } from "@/lib/htm-rate";
+import * as internalApi from "@/lib/internal-api";
 import { Prisma } from "@prisma/client";
 import { networkInterfaces } from "os";
 import {
@@ -42,7 +42,9 @@ async function membersGet(request: Request) {
   const url = new URL(request.url);
   const queryPbId = url.searchParams.get("pbId");
   const pbId = queryPbId || request.headers.get("x-pb-id");
-  const where = pbId ? { pbId } : {};
+  const ids = url.searchParams.get("ids");
+  const where: Record<string, unknown> = pbId ? { pbId } : {};
+  if (ids) where.id = { in: ids.split(",") };
   const members = await prisma.member.findMany({ where, orderBy: { createdAt: "desc" } });
   const safe = members.map(({ photo, ...m }) => ({ ...m, hasPhoto: !!photo, photoVersion: photo ? m.updatedAt : null }));
   return NextResponse.json(safe);
@@ -928,9 +930,20 @@ async function matchesGet(request: Request) {
     const queryPbId = url.searchParams.get("pbId");
     const pbId = queryPbId || request.headers.get("x-pb-id");
     const ids = url.searchParams.get("ids");
+    const scheduleId = url.searchParams.get("scheduleId");
+    const courtNumber = url.searchParams.get("courtNumber");
+    const status = url.searchParams.get("status");
+    const updatedSince = url.searchParams.get("updatedSince");
+    const limitParam = url.searchParams.get("limit");
     const where: Record<string, unknown> = pbId ? { pbId } : {};
     if (ids) where.id = { in: ids.split(",") };
-    const matches = await prisma.match.findMany({ where, orderBy: { createdAt: "desc" } });
+    if (scheduleId) where.scheduleId = scheduleId;
+    if (courtNumber !== null && courtNumber !== undefined && courtNumber !== "") where.courtNumber = Number(courtNumber);
+    if (status) where.status = status;
+    if (updatedSince) where.updatedAt = { gte: new Date(updatedSince) };
+    const orderBy = limitParam ? { updatedAt: "desc" as const } : { createdAt: "desc" as const };
+    const take = limitParam ? Math.min(Number(limitParam) || 500, 1000) : undefined;
+    const matches = await prisma.match.findMany({ where, orderBy, ...(take ? { take } : {}) });
     return NextResponse.json(matches);
   } catch (error) {
     console.error("GET /api/matches error:", error);
@@ -964,7 +977,6 @@ async function matchesPost(request: Request) {
         notes: body.notes || null,
       },
     });
-    broadcast(JSON.stringify({ type: "match-created", match }));
     return NextResponse.json(match, { status: 201 });
   } catch (error) {
     console.error("POST /api/matches error:", error);
@@ -981,8 +993,24 @@ async function matchPut(request: Request, { params }: P<{ id: string }>) {
     for (const f of fields) {
       if (body[f] !== undefined) data[f] = body[f];
     }
-    const match = await prisma.match.update({ where: { id }, data });
-    broadcast(JSON.stringify({ type: "match-updated", match }));
+    const baseRevision = typeof body.revision === "number" ? body.revision : null;
+    if (baseRevision !== null) {
+      const result = await prisma.match.updateMany({
+        where: { id, revision: baseRevision },
+        data: { ...data, revision: { increment: 1 } } as Prisma.MatchUpdateManyMutationInput,
+      });
+      if (result.count === 0) {
+        const current = await prisma.match.findUnique({ where: { id } });
+        if (!current) return NextResponse.json({ error: "Match tidak ditemukan" }, { status: 404 });
+        return NextResponse.json(current, { status: 409 });
+      }
+    } else {
+      await prisma.match.update({
+        where: { id },
+        data: { ...data, revision: { increment: 1 } } as Prisma.MatchUpdateInput,
+      });
+    }
+    const match = await prisma.match.findUnique({ where: { id } });
     return NextResponse.json(match);
   } catch (error) {
     console.error("PUT /api/matches/[id] error:", error);
@@ -994,7 +1022,6 @@ async function matchDelete(_request: Request, { params }: P<{ id: string }>) {
   try {
     const { id } = await params;
     await prisma.match.delete({ where: { id } });
-    broadcast(JSON.stringify({ type: "match-deleted", matchId: id }));
     return NextResponse.json({ ok: true });
   } catch (error) {
     console.error("DELETE /api/matches/[id] error:", error);
@@ -1035,60 +1062,13 @@ async function matchesBatchPost(request: Request) {
       })
     )
   );
-  for (const match of created) {
-    broadcast(JSON.stringify({ type: "match-created", match }));
-  }
   return NextResponse.json(created, { status: 201 });
-}
-
-async function matchesStreamGet() {
-  const encoder = new TextEncoder();
-
-  let cleanup: (() => void) | null = null;
-
-  const stream = new ReadableStream({
-    start(controller) {
-      controller.enqueue(encoder.encode("data: connected\n\n"));
-
-      const unsub = subscribe((data) => {
-        try {
-          controller.enqueue(encoder.encode(`data: ${data}\n\n`));
-        } catch {
-          // client disconnected
-        }
-      });
-
-      const keepAlive = setInterval(() => {
-        try {
-          controller.enqueue(encoder.encode(": keepalive\n\n"));
-        } catch {
-          // ignore
-        }
-      }, 30000);
-
-      cleanup = () => {
-        clearInterval(keepAlive);
-        unsub();
-      };
-    },
-    cancel() {
-      cleanup?.();
-    },
-  });
-
-  return new Response(stream, {
-    headers: {
-      "Content-Type": "text/event-stream",
-      "Cache-Control": "no-cache, no-transform",
-      Connection: "keep-alive",
-    },
-  });
 }
 
 async function attendancesGet(request: Request) {
   try {
     const url = new URL(request.url);
-    const pbId = url.searchParams.get("pbId");
+    const pbId = url.searchParams.get("pbId") || request.headers.get("x-pb-id");
     const scheduleId = url.searchParams.get("scheduleId");
     const where = scheduleId
       ? { scheduleId }
@@ -1198,9 +1178,14 @@ async function attendancesBatchUpsertPost(request: Request) {
 }
 
 const MATCH_CARD_RETENTION_MS = 3 * 24 * 60 * 60 * 1000;
+const MATCH_CARD_CLEANUP_INTERVAL_MS = 10 * 60 * 1000;
+let lastMatchCardCleanup = 0;
 
-async function runMatchCardCleanup() {
-  const cutoff = new Date(Date.now() - MATCH_CARD_RETENTION_MS);
+async function runMatchCardCleanup(force = false) {
+  const now = Date.now();
+  if (!force && now - lastMatchCardCleanup < MATCH_CARD_CLEANUP_INTERVAL_MS) return 0;
+  lastMatchCardCleanup = now;
+  const cutoff = new Date(now - MATCH_CARD_RETENTION_MS);
   const deleted = await prisma.matchCard.deleteMany({
     where: { createdAt: { lt: cutoff } },
   });
@@ -1291,7 +1276,7 @@ async function matchCardPhoto(_request: Request, { params }: P<{ matchId: string
 
 async function matchCardsCleanupGet() {
   try {
-    const count = await runMatchCardCleanup();
+    const count = await runMatchCardCleanup(true);
     return NextResponse.json({ ok: true, deleted: count });
   } catch (error) {
     console.error("GET /api/match-cards/cleanup error:", error);
@@ -1301,9 +1286,12 @@ async function matchCardsCleanupGet() {
 
 async function matchHistoryGet(request: Request) {
   try {
+    const url = new URL(request.url);
     const pbId = request.headers.get("x-pb-id");
     const where = pbId ? { pbId } : {};
-    const history = await prisma.matchHistory.findMany({ where });
+    const limitParam = Number(url.searchParams.get("limit") || 0);
+    const take = Number.isFinite(limitParam) && limitParam > 0 ? Math.min(limitParam, 1000) : 500;
+    const history = await prisma.matchHistory.findMany({ where, orderBy: { createdAt: "desc" }, take });
     return NextResponse.json(history);
   } catch (error) {
     console.error("GET /api/match-history error:", error);
@@ -1789,15 +1777,38 @@ async function controlDataGet(request: Request) {
   const url = new URL(request.url);
   const queryPbId = url.searchParams.get("pbId");
   const pbId = queryPbId || request.headers.get("x-pb-id");
+  const includeParam = url.searchParams.get("include");
+  const includeSet = includeParam ? new Set(includeParam.split(",").map((s) => s.trim())) : null;
   const where = pbId ? { pbId } : {};
   try {
-    const schedules = await prisma.schedule.findMany({ where, orderBy: { date: "desc" } });
-    const members = await prisma.member.findMany({ where, orderBy: { name: "asc" } });
-    const matches = await prisma.match.findMany({ where, orderBy: { createdAt: "desc" } });
-    const tournaments = await prisma.tournament.findMany({ where, orderBy: { createdAt: "desc" }, include: { teams: { include: { players: true } }, _count: { select: { schedules: true } } } });
-    const teams = await prisma.team.findMany({ where: { tournament: { ...(pbId ? { pbId } : {}) } }, include: { players: true }, orderBy: { name: "asc" } });
-    const safeMembers = members.map(({ photo, ...m }) => m);
-    return NextResponse.json({ schedules, members: safeMembers, matches, tournaments, teams });
+    const result: Record<string, unknown> = {};
+    if (!includeSet || includeSet.has("schedules")) {
+      result.schedules = await prisma.schedule.findMany({ where, orderBy: { date: "desc" } });
+    }
+    if (!includeSet || includeSet.has("members")) {
+      const members = await prisma.member.findMany({ where, orderBy: { name: "asc" } });
+      result.members = members.map(({ photo, ...m }) => ({ ...m, hasPhoto: !!photo, photoVersion: photo ? m.updatedAt : null }));
+    }
+    if (!includeSet || includeSet.has("matches")) {
+      result.matches = await prisma.match.findMany({ where, orderBy: { createdAt: "desc" } });
+    }
+    if (!includeSet || includeSet.has("tournaments")) {
+      result.tournaments = await prisma.tournament.findMany({ where, orderBy: { createdAt: "desc" }, include: { teams: { include: { players: true } }, _count: { select: { schedules: true } } } });
+    }
+    if (!includeSet || includeSet.has("teams")) {
+      result.teams = await prisma.team.findMany({ where: { tournament: { ...(pbId ? { pbId } : {}) } }, include: { players: true }, orderBy: { name: "asc" } });
+    }
+    if (!includeSet || includeSet.has("attendances")) {
+      const scheduleIds = (result.schedules as { id: string }[] | undefined)?.map((s) => s.id) || (await prisma.schedule.findMany({ where, select: { id: true } })).map((s) => s.id);
+      result.attendances = scheduleIds.length > 0
+        ? await prisma.attendance.findMany({ where: { scheduleId: { in: scheduleIds } } })
+        : [];
+    }
+    // Ensure all keys exist for client
+    for (const k of ["schedules", "members", "matches", "tournaments", "teams", "attendances"]) {
+      if (!(k in result)) result[k] = [];
+    }
+    return NextResponse.json(result);
   } catch (error) {
     console.error("GET /api/control-data error:", error);
     return NextResponse.json({ error: String(error) }, { status: 500 });
@@ -1903,16 +1914,27 @@ async function dashboardGet(request: Request) {
   try {
     const pbId = request.headers.get("x-pb-id");
     const where = pbId ? { pbId } : {};
-    const members = await prisma.member.findMany({ where });
-    const schedules = await prisma.schedule.findMany({ where });
-    const matches = await prisma.match.findMany({ where });
-    const attendances = await prisma.attendance.findMany();
-    const mutasis = await prisma.kasMutasi.findMany({
-      where: { ...where, type: "masuk", void: 0 },
-      orderBy: { createdAt: "desc" },
-      take: 5,
-    });
-    const allMutasis = await prisma.kasMutasi.findMany({ where: { ...where, void: 0 } });
+    const [members, schedules, matches] = await Promise.all([
+      prisma.member.findMany({ where }),
+      prisma.schedule.findMany({ where }),
+      prisma.match.findMany({ where }),
+    ]);
+    const scheduleIds = schedules.map((s) => s.id);
+    const attendances = scheduleIds.length > 0
+      ? await prisma.attendance.findMany({ where: { scheduleId: { in: scheduleIds } } })
+      : [];
+    const [mutasis, sums] = await Promise.all([
+      prisma.kasMutasi.findMany({
+        where: { ...where, type: "masuk", void: 0 },
+        orderBy: { createdAt: "desc" },
+        take: 5,
+      }),
+      prisma.kasMutasi.groupBy({
+        by: ["type"],
+        where: { ...where, void: 0 },
+        _sum: { amount: true },
+      }),
+    ]);
 
     const today = todayDateOnly();
     const monthStart = new Date();
@@ -1930,8 +1952,8 @@ async function dashboardGet(request: Request) {
       tanggal: m.tanggal,
     }));
 
-    const kasMasuk = allMutasis.filter((m) => m.type === "masuk").reduce((sum, m) => sum + m.amount, 0);
-    const kasKeluar = allMutasis.filter((m) => m.type === "keluar").reduce((sum, m) => sum + m.amount, 0);
+    const kasMasuk = sums.find((s) => s.type === "masuk")?._sum.amount || 0;
+    const kasKeluar = sums.find((s) => s.type === "keluar")?._sum.amount || 0;
     const kasSaldo = kasMasuk - kasKeluar;
 
     return NextResponse.json({
@@ -1949,6 +1971,11 @@ async function dashboardGet(request: Request) {
       topPlayers: [] as { id: string; name: string; count: number }[],
       recentPayments,
       kasSaldo,
+      // data mentah untuk halaman dashboard (supaya cukup 1 request, bukan 5)
+      members,
+      schedules,
+      matches,
+      attendances,
     });
   } catch (error) {
     console.error("GET /api/dashboard error:", error);
@@ -2453,6 +2480,44 @@ async function dispatch(request: Request, path: string[], method: string): Promi
     } else if (c === "photo") {
       if (method === "GET") return memberPhoto(request, { params: Promise.resolve({ id: b }) });
     }
+  } else if (a === "internal") {
+    const one = { params: Promise.resolve({ id: b }) };
+    const teamCtx = { params: Promise.resolve({ id: b, teamId: d }) };
+    const playerCtx = { params: Promise.resolve({ id: b, playerId: d }) };
+    const matchCtx = { params: Promise.resolve({ id: b, matchId: d }) };
+    if (!b) {
+      if (method === "GET") return internalApi.internalList(request);
+      if (method === "POST") return internalApi.internalCreate(request);
+    } else if (!c) {
+      if (method === "GET") return internalApi.internalDetail(request, one);
+      if (method === "PUT") return internalApi.internalUpdate(request, one);
+      if (method === "DELETE") return internalApi.internalDelete(request, one);
+    } else if (c === "generate") {
+      if (method === "POST") return internalApi.internalGenerate(request, one);
+    } else if (c === "recalculate") {
+      if (method === "POST") return internalApi.internalRecalculate(request, one);
+    } else if (c === "teams") {
+      if (!d && method === "POST") return internalApi.internalTeamCreate(request, one);
+      if (d) {
+        if (method === "PUT") return internalApi.internalTeamUpdate(request, teamCtx);
+        if (method === "DELETE") return internalApi.internalTeamDelete(request, teamCtx);
+      }
+    } else if (c === "players") {
+      if (!d && method === "POST") return internalApi.internalPlayerCreate(request, one);
+      if (d === "import" && method === "POST") return internalApi.internalPlayersImport(request, one);
+      if (d && d !== "import") {
+        if (method === "PUT") return internalApi.internalPlayerUpdate(request, playerCtx);
+        if (method === "DELETE") return internalApi.internalPlayerDelete(request, playerCtx);
+      }
+    } else if (c === "matches") {
+      if (!d && method === "POST") return internalApi.internalMatchCreate(request, one);
+      if (d === "delete-all" && method === "POST") return internalApi.internalMatchesDeleteAll(request, one);
+      if (d === "auto-fill-players" && method === "POST") return internalApi.internalMatchesAutoFill(request, one);
+      if (d) {
+        if (method === "PUT") return internalApi.internalMatchUpdate(request, matchCtx);
+        if (method === "DELETE") return internalApi.internalMatchDelete(request, matchCtx);
+      }
+    }
   } else if (a === "users") {
     if (!b) {
       if (method === "GET") return usersGet(request);
@@ -2519,8 +2584,6 @@ async function dispatch(request: Request, path: string[], method: string): Promi
       if (method === "POST") return matchesPost(request);
     } else if (b === "batch") {
       if (method === "POST") return matchesBatchPost(request);
-    } else if (b === "stream") {
-      if (method === "GET") return matchesStreamGet();
     } else if (!c) {
       if (method === "PUT") return matchPut(request, { params: Promise.resolve({ id: b }) });
       if (method === "DELETE") return matchDelete(request, { params: Promise.resolve({ id: b }) });

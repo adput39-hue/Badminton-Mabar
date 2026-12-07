@@ -124,3 +124,42 @@ export interface ApiTeam {
 export interface ApiTeamPlayer {
   id: string; teamId: string; memberId: string;
 }
+
+/* ---------- Turn Int (turnamen internal) ---------- */
+
+export interface ApiInternalTournament {
+  id: string; pbId: string; name: string; eventDate: string;
+  targetScore: number; courtCount: number; roundCount: number;
+  winPoints: number; lossPoints: number; status: string;
+  createdAt: string; updatedAt: string;
+  _count?: { teams: number; players: number; matches: number };
+}
+
+export interface ApiInternalTeam {
+  id: string; tournamentId: string; name: string;
+  color: string; createdAt: string;
+}
+
+export interface ApiInternalPlayer {
+  id: string; tournamentId: string; teamId: string;
+  name: string; class: string; gender: string;
+  note: string | null; createdAt: string;
+}
+
+export interface ApiInternalMatch {
+  id: string; tournamentId: string; round: number; court: number;
+  team1Id: string | null; team2Id: string | null;
+  p1aId: string | null; p1bId: string | null;
+  p2aId: string | null; p2bId: string | null;
+  category1: string | null; category2: string | null;
+  score1: number | null; score2: number | null;
+  winnerTeam: number | null; status: string;
+  note: string | null; createdAt: string; updatedAt: string;
+}
+
+export interface ApiInternalDetail {
+  tournament: ApiInternalTournament;
+  teams: ApiInternalTeam[];
+  players: ApiInternalPlayer[];
+  matches: ApiInternalMatch[];
+}

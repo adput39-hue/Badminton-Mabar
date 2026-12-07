@@ -16,6 +16,7 @@ const allMenus = [
   { key: "papan-lapangan", label: "Papan Lapangan" },
   { key: "sparing", label: "Sparing" },
   { key: "turnamen", label: "League" },
+  { key: "turn-int", label: "Turn Int" },
   { key: "riwayat", label: "Riwayat" },
   { key: "scoreboard", label: "Scoreboard" },
   { key: "live-score", label: "Live Score" },

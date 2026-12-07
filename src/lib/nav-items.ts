@@ -22,6 +22,7 @@ export const allNavItems: NavItem[] = [
   { href: "/papan-lapangan", label: "Papan Lapangan", icon: Grid3X3, menuKey: "papan-lapangan", color: "bg-gradient-to-br from-teal-500 to-teal-600", textColor: "text-teal-500", desc: "Pantau lapangan aktif" },
   { href: "/sparing", label: "Sparing", icon: Swords, menuKey: "sparing", color: "bg-gradient-to-br from-orange-500 to-orange-600", textColor: "text-orange-500", desc: "Atur sparing match" },
   { href: "/league", label: "League", icon: Trophy, menuKey: "turnamen", color: "bg-gradient-to-br from-amber-500 to-amber-600", textColor: "text-amber-500", desc: "Turnamen & liga" },
+  { href: "/turn-int", label: "Turn Int", icon: Trophy, menuKey: "turn-int", color: "bg-gradient-to-br from-fuchsia-500 to-fuchsia-600", textColor: "text-fuchsia-500", desc: "Turnamen internal" },
   { href: "/riwayat", label: "Riwayat", icon: Trophy, menuKey: "riwayat", color: "bg-gradient-to-br from-purple-500 to-purple-600", textColor: "text-purple-500", desc: "Lihat riwayat match" },
   { href: "/sparing/match", label: "Match", icon: Feather, menuKey: "sparing", color: "bg-gradient-to-br from-blue-500 to-blue-600", textColor: "text-blue-500", desc: "Kelola match sparing" },
   { href: "/scoreboard", label: "Scoreboard", icon: Monitor, menuKey: "scoreboard", color: "bg-gradient-to-br from-cyan-500 to-cyan-600", textColor: "text-cyan-500", desc: "Lihat live scoreboard" },

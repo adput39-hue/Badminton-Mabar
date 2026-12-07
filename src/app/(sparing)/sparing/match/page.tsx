@@ -1,16 +1,21 @@
 "use client";
 
 import { useState, useMemo, useEffect, useRef } from "react";
+import dynamic from "next/dynamic";
 import { useControlData } from "@/lib/api-store";
-import { writeLiveScore, readLiveScore, listenAllLiveScores, isFirebaseConfigured } from "@/lib/firebase";
 import { useWakeLock } from "@/lib/use-wake-lock";
 import type { ApiMatch, ApiSchedule, ApiMember, ApiTournament, ApiTeam } from "@/lib/api-types";
 import { createPortal } from "react-dom";
 import { Swords, Plus, X, ChevronLeft, Play, Trophy, Clock, Radio, Timer, Star, Loader2, ImageIcon, RefreshCw } from "lucide-react";
 import CourtIcon from "@/components/court-icon";
 import { LoadingSpinner } from "@/components/loading-spinner";
-import { MatchCardModal } from "@/components/match-card-modal";
+import { TurnIntRefereePanel } from "@/components/turn-int/referee-panel";
 import { toDateOnly, todayDateOnly } from "@/lib/utils";
+
+const MatchCardModal = dynamic(
+  () => import("@/components/match-card-modal").then((m) => m.MatchCardModal),
+  { ssr: false },
+);
 
 const courtColors = [
   { bg: "bg-green-500", border: "border-green-500", text: "text-green-600", badge: "bg-green-100 text-green-700", badgeIcon: "text-green-500", liveBadge: "bg-green-500 text-white" },
@@ -20,7 +25,7 @@ const courtColors = [
   { bg: "bg-rose-500", border: "border-rose-500", text: "text-rose-600", badge: "bg-rose-100 text-rose-700", badgeIcon: "text-rose-500", liveBadge: "bg-rose-500 text-white" },
 ];
 
-export default function SparingMatchPage() {
+function SparingMatchController() {
   useWakeLock();
   const { schedules, members, matches: controlMatches, tournaments, teams, loaded, refresh: refreshControl } = useControlData();
   const schedulesLoaded = loaded, membersLoaded = loaded, matchesLoaded = loaded;
@@ -75,13 +80,27 @@ export default function SparingMatchPage() {
     if (schedulesLoaded && membersLoaded && matchesLoaded) setFirstDataLoaded(true);
   }, [schedulesLoaded, membersLoaded, matchesLoaded]);
 
-  const liveScoresRef = useRef<Record<string, Record<string, unknown>>>({});
+  const scoringDirtyRef = useRef(false);
   const [isSwapped, setIsSwapped] = useState(false);
+
+  // Skor disimpan lokal selama pertandingan berjalan. Hanya flush ke DB saat:
+  // akhir game, akhir pertandingan, atau tab ditutup/di-background.
   useEffect(() => {
-    if (!isFirebaseConfigured()) return;
-    const unsub = listenAllLiveScores((scores) => { liveScoresRef.current = scores; });
-    return () => { if (unsub) unsub(); };
-  }, []);
+    if (!activeMatch) return;
+    const flush = () => {
+      if (!scoringDirtyRef.current) return;
+      const m = activeMatch;
+      saveToSupabase(m.id, buildScorePayload(m));
+      scoringDirtyRef.current = false;
+    };
+    const onVis = () => { if (document.visibilityState === "hidden") flush(); };
+    window.addEventListener("pagehide", flush);
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [activeMatch]);
 
   useEffect(() => {
     try {
@@ -134,8 +153,12 @@ export default function SparingMatchPage() {
       setStartedAt(now);
       const startIso = new Date(now).toISOString();
       startedAtRef.current = startIso;
-      saveToSupabase(activeMatch.id, { scoreTeam1: 0, scoreTeam2: 0, notes: getTimeNotes({ startedAt: startIso }) });
-      writeLiveScore(activeMatch.id, { scoreTeam1: 0, scoreTeam2: 0, courtNumber: activeMatch.courtNumber ?? null });
+      const notesStr = getTimeNotes({ startedAt: startIso });
+      const next = { ...activeMatch, scoreTeam1: 0, scoreTeam2: 0, notes: notesStr } as ApiMatch;
+      setActiveMatch(next);
+      setMatches((prev) => prev.map((m) => (m.id === next.id ? next : m)));
+      saveToSupabase(next.id, { scoreTeam1: 0, scoreTeam2: 0, notes: notesStr });
+      scoringDirtyRef.current = false;
     }
   }, [activeMatch?.id]);
 
@@ -170,32 +193,17 @@ export default function SparingMatchPage() {
     return () => clearInterval(id);
   }, [startedAt]);
 
-  // Auto-refresh saat ada match baru/di-assign ke lapangan (mis. draft dari Mabar)
+  // Auto-refresh saat ada match baru/di-assign ke lapangan (hemat kuota: polling ringan + visibility refresh)
   useEffect(() => {
-    const pbId = JSON.parse(localStorage.getItem("user") || "{}").pbId || "";
-    const es = new EventSource(`/api/matches/stream${pbId ? `?pbId=${pbId}` : ""}`);
-    let debounce: ReturnType<typeof setTimeout> | null = null;
-    const scheduleRefresh = () => {
-      if (debounce) clearTimeout(debounce);
-      debounce = setTimeout(() => refreshControl(), 150);
+    if (document.visibilityState !== "visible") return;
+    const interval = setInterval(() => {
+      if (document.visibilityState === "visible") refreshControl();
+    }, 30000);
+    const onVis = () => {
+      if (document.visibilityState === "visible") refreshControl();
     };
-    es.onmessage = (e) => {
-      try {
-        const msg = JSON.parse(e.data);
-        const type = msg?.type;
-        if (type === "match-created") { scheduleRefresh(); return; }
-        if (type === "match-updated") {
-          const id = msg?.match?.id as string | undefined;
-          if (!id) return;
-          const old = matchesMetaRef.current[id];
-          const newMeta = { courtNumber: (msg?.match?.courtNumber ?? null) as number | null, status: (msg?.match?.status as string) ?? "scheduled" };
-          if (old === undefined || old.courtNumber !== newMeta.courtNumber || old.status !== newMeta.status) scheduleRefresh();
-          return;
-        }
-        if (type === "match-deleted") { scheduleRefresh(); return; }
-      } catch { scheduleRefresh(); }
-    };
-    return () => { es.close(); if (debounce) clearTimeout(debounce); };
+    document.addEventListener("visibilitychange", onVis);
+    return () => { clearInterval(interval); document.removeEventListener("visibilitychange", onVis); };
   }, [refreshControl]);
 
   function buildUrl(opts: { sparing?: string; tournament?: string; mabar?: string; court?: number | null; round?: number }) {
@@ -387,21 +395,28 @@ export default function SparingMatchPage() {
   }, [selTournamentId, tournaments, schedules, matches]);
 
 
-  function setMatchOptimistic(id: string, data: Record<string, unknown>) {
-    writeLiveScore(id, {
-      courtNumber: activeMatch?.courtNumber ?? null,
-      ...data,
-    } as { scoreTeam1?: number; scoreTeam2?: number; scoreTeam1Game2?: number; scoreTeam2Game2?: number; scoreTeam1Game3?: number; scoreTeam2Game3?: number; status?: string; winnerTeam?: number | null });
-    saveToSupabase(id, data);
-  }
-
   function saveToSupabase(id: string, data: Record<string, unknown>) {
     const pbId = JSON.parse(localStorage.getItem("user") || "{}").pbId || "";
     fetch(`/api/matches/${id}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json", "x-pb-id": pbId },
       body: JSON.stringify(data),
-    });
+      keepalive: true,
+    }).catch(() => {});
+  }
+
+  /** Payload skor lengkap — dipakai untuk flush saat akhir game / akhir match / tab ditutup. */
+  function buildScorePayload(m: ApiMatch, extra: Record<string, unknown> = {}): Record<string, unknown> {
+    return {
+      scoreTeam1: m.scoreTeam1 ?? null,
+      scoreTeam2: m.scoreTeam2 ?? null,
+      scoreTeam1Game2: m.scoreTeam1Game2 ?? null,
+      scoreTeam2Game2: m.scoreTeam2Game2 ?? null,
+      scoreTeam1Game3: m.scoreTeam1Game3 ?? null,
+      scoreTeam2Game3: m.scoreTeam2Game3 ?? null,
+      notes: m.notes ?? null,
+      ...extra,
+    };
   }
 
   function getTimeNotes(extra: Record<string, unknown>) {
@@ -422,22 +437,13 @@ export default function SparingMatchPage() {
     history.pushState({ __score: true }, "", buildUrlWithCourt(m.courtNumber ?? 0));
     setActiveCourtMatchId(m.id);
     setActiveMatch(m);
-    const courtNo = m.courtNumber ?? 0;
-    sparingMatches.forEach((x) => {
-      if (x.id !== m.id && x.courtNumber === courtNo && x.status !== "completed") {
-        writeLiveScore(x.id, { isActive: false });
-      }
-    });
-    writeLiveScore(m.id, { isActive: m.status !== "completed" });
-    setLoadingMatch(true);
-    if (m.status === "completed") { setLoadingMatch(false); return; }
-    readLiveScore(m.id).then((live) => {
-      if (live) setActiveMatch((prev) => prev ? { ...prev, scoreTeam1: (live.scoreTeam1 as number) ?? prev.scoreTeam1, scoreTeam2: (live.scoreTeam2 as number) ?? prev.scoreTeam2, scoreTeam1Game2: (live.scoreTeam1Game2 as number) ?? prev.scoreTeam1Game2, scoreTeam2Game2: (live.scoreTeam2Game2 as number) ?? prev.scoreTeam2Game2, scoreTeam1Game3: (live.scoreTeam1Game3 as number) ?? prev.scoreTeam1Game3, scoreTeam2Game3: (live.scoreTeam2Game3 as number) ?? prev.scoreTeam2Game3, status: (live.status as string) || prev.status, winnerTeam: (live.winnerTeam as number) ?? prev.winnerTeam, courtNumber: (live.courtNumber as number) ?? prev.courtNumber } : null);
-    }).catch(() => {}).finally(() => { setLoadingMatch(false); });
+    scoringDirtyRef.current = false;
+    setLoadingMatch(false);
   }
 
   function addScore(team: 1 | 2) {
     if (!activeMatch) return;
+    scoringDirtyRef.current = true;
     const s1 = activeMatch.scoreTeam1 || 0;
     const s2 = activeMatch.scoreTeam2 || 0;
     const isTwoGame = modeLabel.startsWith("2-");
@@ -453,30 +459,27 @@ export default function SparingMatchPage() {
         const ns1 = team === 1 ? s1 + 1 : s1;
         const ns2 = team === 2 ? s2 + 1 : s2;
         setActiveMatch({ ...activeMatch, scoreTeam1: ns1, scoreTeam2: ns2, lastScorer: team } as unknown as ApiMatch);
-        setMatchOptimistic(activeMatch.id, { scoreTeam1: ns1, scoreTeam2: ns2, lastScorer: team });
       } else if (curGame === 2) {
         if (isGameWon(g2s1, g2s2)) return;
         const ns1 = team === 1 ? g2s1 + 1 : g2s1;
         const ns2 = team === 2 ? g2s2 + 1 : g2s2;
         setActiveMatch({ ...activeMatch, scoreTeam1Game2: ns1, scoreTeam2Game2: ns2, lastScorer: team } as unknown as ApiMatch);
-        setMatchOptimistic(activeMatch.id, { scoreTeam1Game2: ns1, scoreTeam2Game2: ns2, lastScorer: team });
       } else {
         if (isGameWon(g3s1, g3s2)) return;
         const ns1 = team === 1 ? g3s1 + 1 : g3s1;
         const ns2 = team === 2 ? g3s2 + 1 : g3s2;
         setActiveMatch({ ...activeMatch, scoreTeam1Game3: ns1, scoreTeam2Game3: ns2, lastScorer: team } as unknown as ApiMatch);
-        setMatchOptimistic(activeMatch.id, { scoreTeam1Game3: ns1, scoreTeam2Game3: ns2, lastScorer: team });
       }
     } else {
       const ns1 = team === 1 ? s1 + 1 : s1;
       const ns2 = team === 2 ? s2 + 1 : s2;
       setActiveMatch({ ...activeMatch, scoreTeam1: ns1, scoreTeam2: ns2, lastScorer: team } as unknown as ApiMatch);
-      setMatchOptimistic(activeMatch.id, { scoreTeam1: ns1, scoreTeam2: ns2, lastScorer: team });
     }
   }
 
   function subtractScore(team: 1 | 2) {
     if (!activeMatch) return;
+    scoringDirtyRef.current = true;
     const s1 = activeMatch.scoreTeam1 || 0;
     const s2 = activeMatch.scoreTeam2 || 0;
     const isTwoGame = modeLabel.startsWith("2-");
@@ -491,33 +494,25 @@ export default function SparingMatchPage() {
         const ns1 = team === 1 ? Math.max(0, s1 - 1) : s1;
         const ns2 = team === 2 ? Math.max(0, s2 - 1) : s2;
         setActiveMatch({ ...activeMatch, scoreTeam1: ns1, scoreTeam2: ns2, lastScorer: team } as unknown as ApiMatch);
-        setMatchOptimistic(activeMatch.id, { scoreTeam1: ns1, scoreTeam2: ns2 });
       } else if (curGame === 2) {
         const ns1 = team === 1 ? Math.max(0, g2s1 - 1) : g2s1;
         const ns2 = team === 2 ? Math.max(0, g2s2 - 1) : g2s2;
         setActiveMatch({ ...activeMatch, scoreTeam1Game2: ns1, scoreTeam2Game2: ns2 });
-        setMatchOptimistic(activeMatch.id, { scoreTeam1Game2: ns1, scoreTeam2Game2: ns2 });
       } else {
         const ns1 = team === 1 ? Math.max(0, g3s1 - 1) : g3s1;
         const ns2 = team === 2 ? Math.max(0, g3s2 - 1) : g3s2;
         setActiveMatch({ ...activeMatch, scoreTeam1Game3: ns1, scoreTeam2Game3: ns2 });
-        setMatchOptimistic(activeMatch.id, { scoreTeam1Game3: ns1, scoreTeam2Game3: ns2 });
       }
     } else {
       const ns1 = team === 1 ? Math.max(0, s1 - 1) : s1;
       const ns2 = team === 2 ? Math.max(0, s2 - 1) : s2;
       setActiveMatch({ ...activeMatch, scoreTeam1: ns1, scoreTeam2: ns2 });
-      setMatchOptimistic(activeMatch.id, { scoreTeam1: ns1, scoreTeam2: ns2 });
     }
   }
 
   function swapTeams() {
     if (!activeMatch) return;
-    setIsSwapped((v) => {
-      const next = !v;
-      writeLiveScore(activeMatch.id, { isSwapped: next });
-      return next;
-    });
+    setIsSwapped((v) => !v);
   }
 
   async function finishMatch(drawArg?: boolean) {
@@ -544,12 +539,6 @@ export default function SparingMatchPage() {
     } else {
       winner = s1 > s2 ? 1 : s2 > s1 ? 2 : null;
     }
-    const fbData: Record<string, unknown> = { status: "completed", winnerTeam: winner, cockCount: Number(cockCount) || 0, isActive: false };
-    fbData.scoreTeam1Game2 = activeMatch.scoreTeam1Game2 ?? null;
-    fbData.scoreTeam2Game2 = activeMatch.scoreTeam2Game2 ?? null;
-    fbData.scoreTeam1Game3 = activeMatch.scoreTeam1Game3 ?? null;
-    fbData.scoreTeam2Game3 = activeMatch.scoreTeam2Game3 ?? null;
-    setMatchOptimistic(activeMatch.id, fbData);
     const endedIso = new Date().toISOString();
     try {
       const res = await fetch(`/api/matches/${activeMatch.id}`, {
@@ -564,6 +553,7 @@ export default function SparingMatchPage() {
         }),
       });
       if (res.ok) {
+        scoringDirtyRef.current = false;
         const updated = await res.json() as ApiMatch;
         setMatches((prev) => prev.map((m) => m.id === activeMatch!.id ? updated : m));
       }
@@ -590,16 +580,22 @@ export default function SparingMatchPage() {
   async function finishGame1() {
     if (!activeMatch) return;
     const notesStr = getTimeNotes({ game1Finished: true });
-    setActiveMatch({ ...activeMatch, notes: notesStr } as unknown as ApiMatch);
-    saveToSupabase(activeMatch.id, { notes: notesStr });
+    const next = { ...activeMatch, notes: notesStr } as ApiMatch;
+    setActiveMatch(next);
+    setMatches((prev) => prev.map((m) => (m.id === next.id ? next : m)));
+    saveToSupabase(next.id, buildScorePayload(next));
+    scoringDirtyRef.current = false;
     setCurGame(2);
   }
 
   async function finishGame2() {
     if (!activeMatch) return;
     const notesStr = getTimeNotes({ game2Finished: true });
-    setActiveMatch({ ...activeMatch, notes: notesStr } as unknown as ApiMatch);
-    saveToSupabase(activeMatch.id, { notes: notesStr });
+    const next = { ...activeMatch, notes: notesStr } as ApiMatch;
+    setActiveMatch(next);
+    setMatches((prev) => prev.map((m) => (m.id === next.id ? next : m)));
+    saveToSupabase(next.id, buildScorePayload(next));
+    scoringDirtyRef.current = false;
     setCurGame(3);
   }
 
@@ -650,8 +646,7 @@ export default function SparingMatchPage() {
     const ci = (activeMatch.courtNumber || 1) - 1;
     const color = courtColors[ci % courtColors.length];
     const serveTeam: 1 | 2 | null = (() => {
-      const raw = (activeMatch as unknown as Record<string, unknown>).lastScorer as number | undefined
-        ?? (activeMatch && liveScoresRef.current[activeMatch.id]?.lastScorer as number | undefined);
+      const raw = (activeMatch as unknown as Record<string, unknown>).lastScorer as number | undefined;
       if (raw === 1 || raw === 2) return raw;
       if (dispS1 > dispS2) return 1;
       if (dispS2 > dispS1) return 2;
@@ -947,8 +942,8 @@ export default function SparingMatchPage() {
             <div className="space-y-3">
               {courtMatches.map((m, i) => {
                 const isCompleted = m.status === "completed";
-                const isBeingScored = !isCompleted && (liveScoresRef.current[m.id]?.isActive === true || activeCourtMatchId === m.id);
-                const anotherActive = courtMatches.some((x) => x.id !== m.id && x.status !== "completed" && liveScoresRef.current[x.id]?.isActive === true);
+                const isBeingScored = !isCompleted && activeCourtMatchId === m.id;
+                const anotherActive = courtMatches.some((x) => x.id !== m.id && x.status !== "completed" && activeCourtMatchId === x.id);
                 const matchColor = courtColors[(selCourt - 1 + i) % courtColors.length];
                 const btnDisabled = !isBeingScored && (activeCourtMatchId !== null || anotherActive);
                 return (
@@ -1350,7 +1345,24 @@ function SelectionView({ schedules, tournaments, matches, tournamentSchedIds, sp
           </>
         )}
 
-        {visibleSparings.length === 0 && visibleTournamentCards.length === 0 && visibleMabar.length === 0 && <p className="text-sm text-gray-400 col-span-full text-center py-10">{filter === "today" ? "Tidak ada jadwal hari ini" : "Belum ada sparing, league, atau mabar"}</p>}
+        {visibleSparings.length === 0 && visibleTournamentCards.length === 0 && visibleMabar.length === 0 && <p className="text-sm text-gray-400 col-span-full text-center py-6">{filter === "today" ? "Tidak ada jadwal hari ini" : "Belum ada sparing, league, atau mabar"}</p>}
+
+        <h2 className="mb-3 text-xs font-bold uppercase tracking-wider text-gray-500">Turn Int</h2>
+        <div className="mb-6 grid gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3">
+          <a href="/sparing/match?mode=turn-int"
+            className="group relative overflow-hidden rounded-2xl border border-gray-200 bg-white p-4 text-left shadow-sm transition-all hover:shadow-md hover:border-[var(--color-primary)] sm:p-5">
+            <div className="flex items-start gap-3 sm:gap-4">
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-fuchsia-500 to-fuchsia-600 sm:h-14 sm:w-14">
+                <Trophy className="h-6 w-6 text-white" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <h3 className="text-sm font-bold text-gray-900 sm:text-base">Turnamen Internal (Turn Int)</h3>
+                <p className="mt-0.5 text-xs text-gray-500">Input skor wasit — ganda mix per kategori class</p>
+                <span className="mt-2 text-xs text-gray-400">Pilih turnamen & pertandingan di panel wasit</span>
+              </div>
+            </div>
+          </a>
+        </div>
 
         {visibleMabar.length > 0 && (
           <>
@@ -1497,4 +1509,39 @@ function SelectOne({ players, value, onSelect, placeholder }: {
       )}
     </div>
   );
+}
+
+/**
+ * Entry point Match Controller.
+ * ?mode=turn-int membuka panel wasit Turn Int (skor langsung masuk ke Turn Int),
+ * mode lain menjalankan controller yang sudah ada seperti sebelumnya.
+ */
+export default function SparingMatchPage() {
+  const [turnIntQuery, setTurnIntQuery] = useState<{ tournamentId: string; matchId: string } | null | undefined>(undefined);
+
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("mode") === "turn-int") {
+        setTurnIntQuery({
+          tournamentId: params.get("tournamentId") || params.get("id") || "",
+          matchId: params.get("matchId") || "",
+        });
+        return;
+      }
+    } catch {}
+    setTurnIntQuery(null);
+  }, []);
+
+  if (turnIntQuery === undefined) {
+    return (
+      <div className="flex min-h-screen items-center justify-center">
+        <LoadingSpinner />
+      </div>
+    );
+  }
+  if (turnIntQuery) {
+    return <TurnIntRefereePanel tournamentId={turnIntQuery.tournamentId} matchId={turnIntQuery.matchId} />;
+  }
+  return <SparingMatchController />;
 }
