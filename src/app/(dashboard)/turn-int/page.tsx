@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { apiFetch } from "@/lib/api-store";
 import type { ApiInternalDetail, ApiInternalTournament } from "@/lib/api-types";
 import { LoadingSpinner } from "@/components/loading-spinner";
@@ -33,6 +34,7 @@ export default function TurnIntPage() {
   const [eventId, setEventId] = useState("");
   const [detail, setDetail] = useState<ApiInternalDetail | null>(null);
   const [tab, setTab] = useState<Tab>("setup");
+  const [allowedTabs, setAllowedTabs] = useState<Tab[]>(TABS.map((t) => t.key));
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
 
@@ -63,9 +65,31 @@ export default function TurnIntPage() {
     }
   }, [eventId, toast]);
 
+  // Izin per tab dari level user: sub-key turn-int-<tab> di menus.
+  // Superadmin semua tab; level lama (hanya turn-int, tanpa sub-key) semua tab;
+  // bila ada sub-key, hanya tab tersebut yang boleh dibuka.
   useEffect(() => {
-    const tabParam = new URLSearchParams(window.location.search).get("tab");
-    if (tabParam === "list") setTab("list");
+    let allowed: Tab[] = TABS.map((t) => t.key);
+    try {
+      const raw = localStorage.getItem("user");
+      const u = raw ? JSON.parse(raw) : null;
+      if (u?.role !== "superadmin") {
+        const menus: string[] | null = Array.isArray(u?.level?.menus) ? u.level.menus : null;
+        if (menus) {
+          const subs = TABS.map((t) => t.key).filter((k) => menus.includes(`turn-int-${k}`));
+          if (subs.length) allowed = subs;
+          else if (!menus.includes("turn-int")) allowed = [];
+        }
+      }
+    } catch {}
+    setAllowedTabs(allowed);
+
+    const tabParam = new URLSearchParams(window.location.search).get("tab") as Tab | null;
+    if (tabParam && allowed.includes(tabParam)) setTab(tabParam);
+    else if (!allowed.includes("setup")) {
+      const first = allowed[0];
+      if (first) setTab(first);
+    }
   }, []);
 
   useEffect(() => { void loadEvents(); }, [loadEvents]);
@@ -92,6 +116,19 @@ export default function TurnIntPage() {
 
   if (loading) return <div className="flex justify-center py-20"><LoadingSpinner /></div>;
 
+  if (allowedTabs.length === 0) {
+    return (
+      <div className="rounded-2xl border border-dashed border-gray-300 bg-white p-10 text-center">
+        <p className="font-medium text-gray-600">Tidak ada akses ke Turn Int untuk akun ini.</p>
+        <p className="mt-1 text-sm text-gray-400">Hubungi admin untuk diberikan hak akses — termasuk per tab — di Level Manager.</p>
+        <Link href="/dashboard" className="mt-4 inline-block rounded-lg bg-[var(--color-primary)] px-4 py-2 text-sm font-semibold text-white">
+          Ke Dashboard
+        </Link>
+      </div>
+    );
+  }
+
+  const visibleTabs = TABS.filter((t) => allowedTabs.includes(t.key));
   const current = events.find((e) => e.id === eventId);
 
   return (
@@ -110,6 +147,7 @@ export default function TurnIntPage() {
             {events.length === 0 && <option value="">Belum ada turnamen</option>}
             {events.map((event) => <option key={event.id} value={event.id}>{event.name}</option>)}
           </select>
+          {allowedTabs.includes("setup") && (
           <button
             onClick={createEvent}
             disabled={creating}
@@ -117,11 +155,12 @@ export default function TurnIntPage() {
           >
             <Plus className="h-4 w-4" /> Turnamen Baru
           </button>
+          )}
         </div>
       </div>
 
       <div className="flex flex-wrap gap-2 border-b border-gray-200 pb-2">
-        {TABS.map(({ key, label, icon: Icon }) => (
+        {visibleTabs.map(({ key, label, icon: Icon }) => (
           <button
             key={key}
             onClick={() => setTab(key)}

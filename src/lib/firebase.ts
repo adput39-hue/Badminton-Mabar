@@ -42,7 +42,7 @@ export function writeLiveScore(matchId: string, data: {
   if (!a) return;
   const db = getFirestore(a);
   const docRef = doc(db, "live", matchId);
-  setDoc(docRef, { ...data, updatedAt: Timestamp.now() }, { merge: true });
+  setDoc(docRef, { ...data, updatedAt: Timestamp.now() }, { merge: true }).catch(() => {});
 }
 
 export async function readLiveScore(matchId: string): Promise<Record<string, unknown> | null> {

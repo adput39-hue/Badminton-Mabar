@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { apiFetch } from "@/lib/api-store";
 import { todayDateOnly } from "@/lib/utils";
-import { writeLiveScore } from "@/lib/firebase";
+import { writeLiveScore, readLiveScore } from "@/lib/firebase";
 import type { ApiInternalDetail, ApiInternalMatch, ApiInternalTournament } from "@/lib/api-types";
 import { LoadingSpinner } from "@/components/loading-spinner";
 import { ArrowLeft, Loader2, AlertCircle, CheckCircle, Clock } from "lucide-react";
@@ -18,6 +18,26 @@ function fmtDuration(sec: number) {
   const m = Math.floor(sec / 60);
   const s = sec % 60;
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+type LivePayload = {
+  m: ApiInternalMatch;
+  sc1: number;
+  sc2: number;
+  scorer: 1 | 2 | null;
+  swapped: boolean;
+  status: string;
+  winner: number | null;
+};
+
+function liveTimeMs(v: unknown): number | null {
+  if (!v || typeof v !== "object") return null;
+  const o = v as { toDate?: unknown; seconds?: unknown };
+  if (typeof o.toDate === "function") {
+    try { return (o.toDate as () => Date)().getTime(); } catch { return null; }
+  }
+  if (typeof o.seconds === "number") return o.seconds * 1000;
+  return null;
 }
 
 /**
@@ -48,6 +68,9 @@ export function TurnIntRefereePanel({ tournamentId: initialTournamentId, matchId
   const [selectedDate, setSelectedDate] = useState(todayDateOnly);
   const dirtyRef = useRef(false);
   const flushRef = useRef<() => void>(() => {});
+  const lastPushRef = useRef(0);
+  const pendingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingLiveRef = useRef<LivePayload | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -123,20 +146,44 @@ export function TurnIntRefereePanel({ tournamentId: initialTournamentId, matchId
   const playerName = (id: string | null | undefined) => detail?.players.find((p) => p.id === id)?.name || "-";
   const playerClass = (id: string | null | undefined) => detail?.players.find((p) => p.id === id)?.class || "-";
 
-  // Sinkronkan skor lokal setiap ganti pertandingan
+  // Sinkronkan skor lokal setiap ganti pertandingan.
+  // Skor awal dari database; bila ada cadangan Firebase yang lebih baru
+  // (tab sebelumnya tertutup mendadak), pulihkan dari cadangan itu.
   useEffect(() => {
     if (!match) return;
-    setS1(match.score1 ?? 0);
-    setS2(match.score2 ?? 0);
+    let cancelled = false;
+    const baseS1 = match.score1 ?? 0;
+    const baseS2 = match.score2 ?? 0;
+    setS1(baseS1);
+    setS2(baseS2);
     setLastScorer(null);
     setIsSwapped(false);
     setShowConfirm(false);
     setMessage(null);
     dirtyRef.current = false;
-    setStartedAt((match.score1 ?? 0) > 0 || (match.score2 ?? 0) > 0 ? new Date(match.updatedAt).getTime() : null);
-    if (matchId && matchId === match.id) {
-      pushLive(match, match.score1 ?? 0, match.score2 ?? 0, null, false, match.status === "SELESAI" ? "completed" : "live", match.winnerTeam);
+    setStartedAt(baseS1 > 0 || baseS2 > 0 ? new Date(match.updatedAt).getTime() : null);
+
+    if (matchId && matchId === match.id && match.status !== "SELESAI") {
+      readLiveScore(match.id)
+        .then((doc) => {
+          if (cancelled || !doc) return;
+          const ls1 = doc.scoreTeam1;
+          const ls2 = doc.scoreTeam2;
+          if (typeof ls1 !== "number" || typeof ls2 !== "number") return;
+          if (ls1 === baseS1 && ls2 === baseS2) return;
+          const liveMs = liveTimeMs(doc.updatedAt);
+          const dbMs = new Date(match.updatedAt).getTime();
+          if (liveMs !== null && liveMs < dbMs) return;
+          setS1(ls1);
+          setS2(ls2);
+          if (doc.lastScorer === 1 || doc.lastScorer === 2) setLastScorer(doc.lastScorer);
+          if (typeof doc.isSwapped === "boolean") setIsSwapped(doc.isSwapped);
+          dirtyRef.current = true;
+          setStartedAt((prev) => prev ?? (liveMs ?? Date.now()));
+        })
+        .catch(() => {});
     }
+    return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [matchId]);
 
@@ -164,33 +211,46 @@ export function TurnIntRefereePanel({ tournamentId: initialTournamentId, matchId
     };
   }
 
-  // Skor berjalan dikirim ke Firebase (koleksi "live") agar tampil real-time.
-  // Hasil final tetap disimpan ke database Turn Int saat Selesaikan/flush.
-  function pushLive(
-    m: ApiInternalMatch,
-    sc1: number,
-    sc2: number,
-    scorer: 1 | 2 | null,
-    swapped: boolean,
-    status: string,
-    winner: number | null
-  ) {
-    writeLiveScore(m.id, {
-      courtNumber: m.court,
-      scoreTeam1: sc1,
-      scoreTeam2: sc2,
-      status,
-      winnerTeam: winner,
-      lastScorer: scorer,
-      isSwapped: swapped,
+  // Cadangan Firebase: skor berjalan disimpan sebagai jaga-jaga saja.
+  // Live Score tetap membaca hasil akhir dari database Supabase.
+  function pushLiveNow(p: LivePayload) {
+    lastPushRef.current = Date.now();
+    if (pendingTimerRef.current) {
+      clearTimeout(pendingTimerRef.current);
+      pendingTimerRef.current = null;
+      pendingLiveRef.current = null;
+    }
+    writeLiveScore(p.m.id, {
+      courtNumber: p.m.court,
+      scoreTeam1: p.sc1,
+      scoreTeam2: p.sc2,
+      status: p.status,
+      winnerTeam: p.winner,
+      lastScorer: p.scorer,
+      isSwapped: p.swapped,
     });
+  }
+
+  function schedulePushLive(p: LivePayload) {
+    pendingLiveRef.current = p;
+    const wait = 500 - (Date.now() - lastPushRef.current);
+    if (wait <= 0) {
+      pushLiveNow(p);
+    } else if (!pendingTimerRef.current) {
+      pendingTimerRef.current = setTimeout(() => {
+        pendingTimerRef.current = null;
+        const pend = pendingLiveRef.current;
+        pendingLiveRef.current = null;
+        if (pend) pushLiveNow(pend);
+      }, wait);
+    }
   }
 
   // Flush skor lokal ke server saat tab ditutup/di-background (seperti controller asli)
   useEffect(() => {
     flushRef.current = () => {
       if (!dirtyRef.current || !detail || !match) return;
-      pushLive(match, s1, s2, lastScorer, isSwapped, won ? "completed" : "live", won ? (s1 > s2 ? 1 : 2) : null);
+      pushLiveNow({ m: match, sc1: s1, sc2: s2, scorer: lastScorer, swapped: isSwapped, status: won ? "completed" : "live", winner: won ? (s1 > s2 ? 1 : 2) : null });
       dirtyRef.current = false;
       const pbId = (() => { try { return JSON.parse(localStorage.getItem("user") || "{}").pbId || ""; } catch { return ""; } })();
       fetch(`/api/internal/${detail.tournament.id}/matches/${match.id}`, {
@@ -226,7 +286,7 @@ export function TurnIntRefereePanel({ tournamentId: initialTournamentId, matchId
     setS1(ns1);
     setS2(ns2);
     const finished = ns1 >= target || ns2 >= target;
-    pushLive(match, ns1, ns2, team, isSwapped, finished ? "completed" : "live", finished ? (ns1 > ns2 ? 1 : 2) : null);
+    schedulePushLive({ m: match, sc1: ns1, sc2: ns2, scorer: team, swapped: isSwapped, status: finished ? "completed" : "live", winner: finished ? (ns1 > ns2 ? 1 : 2) : null });
   }
 
   function subtractScore(team: 1 | 2) {
@@ -236,14 +296,15 @@ export function TurnIntRefereePanel({ tournamentId: initialTournamentId, matchId
     const ns2 = team === 2 ? Math.max(0, s2 - 1) : s2;
     setS1(ns1);
     setS2(ns2);
-    pushLive(match, ns1, ns2, lastScorer, isSwapped, "live", null);
+    schedulePushLive({ m: match, sc1: ns1, sc2: ns2, scorer: lastScorer, swapped: isSwapped, status: "live", winner: null });
   }
 
   function swapTeams() {
-    if (!match) return;
     const next = !isSwapped;
     setIsSwapped(next);
-    pushLive(match, s1, s2, lastScorer, next, won ? "completed" : "live", won ? (s1 > s2 ? 1 : 2) : null);
+    if (match) {
+      schedulePushLive({ m: match, sc1: s1, sc2: s2, scorer: lastScorer, swapped: next, status: won ? "completed" : "live", winner: won ? (s1 > s2 ? 1 : 2) : null });
+    }
   }
 
   async function finishMatch() {
@@ -257,7 +318,7 @@ export function TurnIntRefereePanel({ tournamentId: initialTournamentId, matchId
       });
       dirtyRef.current = false;
       setDetail((prev) => (prev ? { ...prev, matches: prev.matches.map((m) => (m.id === updated.id ? updated : m)) } : prev));
-      pushLive(match, updated.score1 ?? s1, updated.score2 ?? s2, lastScorer, isSwapped, updated.status === "SELESAI" ? "completed" : "live", updated.winnerTeam);
+      pushLiveNow({ m: match, sc1: updated.score1 ?? s1, sc2: updated.score2 ?? s2, scorer: lastScorer, swapped: isSwapped, status: updated.status === "SELESAI" ? "completed" : "live", winner: updated.winnerTeam });
       if (updated.status === "SELESAI") {
         setSelectedCourt(match.court);
         setView("select");

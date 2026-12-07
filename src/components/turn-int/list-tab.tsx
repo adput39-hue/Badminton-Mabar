@@ -2,9 +2,9 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { listenAllLiveScores } from "@/lib/firebase";
+import { getClientPbId } from "@/lib/tenant";
 import type { TurnIntTabProps } from "./types";
-import { Search, Play, CheckCircle } from "lucide-react";
+import { Search, Radio, CheckCircle } from "lucide-react";
 
 function statusClass(status: string) {
   if (status === "SELESAI") return "bg-green-100";
@@ -15,11 +15,8 @@ function statusClass(status: string) {
 /** Daftar pertandingan ringkas per ronde, dengan jalan pintas ke Match Controller wasit. */
 export function ListTab({ detail }: TurnIntTabProps) {
   const { tournament, teams, players, matches } = detail;
-  const [liveScores, setLiveScores] = useState<Record<string, Record<string, unknown>>>({});
-  useEffect(() => {
-    const unsub = listenAllLiveScores(setLiveScores);
-    return () => { unsub?.(); };
-  }, []);
+  const [pbId, setPbId] = useState("");
+  useEffect(() => { setPbId(getClientPbId() || ""); }, []);
 
   const [filterRound, setFilterRound] = useState("all");
   const [filterStatus, setFilterStatus] = useState("all");
@@ -79,6 +76,12 @@ export function ListTab({ detail }: TurnIntTabProps) {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <Link
+            href={`/scoreboard-live?mode=turn-int&id=${tournament.id}${pbId ? `&pbId=${pbId}` : ""}`}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-2 text-sm font-semibold text-white hover:bg-[var(--color-primary-hover)]"
+          >
+            <Radio className="h-4 w-4" /> Live Score
+          </Link>
           <div className="relative">
             <Search className="absolute left-3 top-2.5 h-4 w-4 text-gray-400" />
             <input
@@ -117,12 +120,8 @@ export function ListTab({ detail }: TurnIntTabProps) {
                 </div>
                 <div className="divide-y divide-gray-100 rounded-xl border border-gray-100">
                   {[...list].sort((a, b) => a.court - b.court).map((m) => {
-                    const live = liveScores[m.id];
-                    const liveS1 = typeof live?.scoreTeam1 === "number" ? live.scoreTeam1 : null;
-                    const liveS2 = typeof live?.scoreTeam2 === "number" ? live.scoreTeam2 : null;
-                    const showS1 = liveS1 ?? m.score1;
-                    const showS2 = liveS2 ?? m.score2;
-                    const isLive = live?.status === "live";
+                    const showS1 = m.score1;
+                    const showS2 = m.score2;
                     return (
                     <div key={m.id} className="flex flex-wrap items-center gap-3 px-3 py-2.5 text-sm font-bold text-gray-800">
                       <span className="w-7 shrink-0 text-center">{matchNumber.get(m.id)}</span>
@@ -139,20 +138,10 @@ export function ListTab({ detail }: TurnIntTabProps) {
                       <span className="w-20 text-center">
                         {showS1 !== null && showS2 !== null ? `${showS1} – ${showS2}` : "–"}
                       </span>
-                      {isLive && (
-                        <span className="inline-flex animate-pulse items-center gap-1 rounded bg-red-100 px-2 py-1">LIVE</span>
-                      )}
                       <span className={`inline-flex items-center gap-1 rounded px-2 py-1 ${statusClass(m.status)}`}>
                         {m.status === "SELESAI" && <CheckCircle className="h-4 w-4" />}
                         {m.status}
                       </span>
-                      <Link
-                        href={`/sparing/match?mode=turn-int&tournamentId=${tournament.id}&matchId=${m.id}`}
-                        className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-2 hover:bg-gray-100"
-                      >
-                        <Play className="h-4 w-4" />
-                        {m.status === "SELESAI" ? "Ubah Skor" : "Input Skor"}
-                      </Link>
                     </div>
                     );
                   })}

@@ -1,17 +1,22 @@
 "use client";
 
 import { useState, useMemo, useEffect, useRef } from "react";
+import dynamic from "next/dynamic";
 import { useControlData } from "@/lib/api-store";
-import { listenAllLiveScores, isFirebaseConfigured } from "@/lib/firebase";
 import { useWakeLock } from "@/lib/use-wake-lock";
 import type { ApiMatch, ApiSchedule, ApiMember, ApiTournament, ApiTeam } from "@/lib/api-types";
 import {
-  Swords, ChevronLeft, Minus, Trophy, Share2, Check, Timer, User, ImageIcon,
+  Swords, ChevronLeft, Minus, Trophy, Share2, Check, Timer, User, ImageIcon, RefreshCw,
 } from "lucide-react";
 import ShuttlecockIcon from "@/components/shuttlecock-icon";
 import { LoadingSpinner } from "@/components/loading-spinner";
-import { MatchCardModal } from "@/components/match-card-modal";
+import { TurnIntScoreboardPanel } from "@/components/turn-int/scoreboard-panel";
 import { getNotesText, getGameTarget, getGameWinner } from "@/lib/utils";
+
+const MatchCardModal = dynamic(
+  () => import("@/components/match-card-modal").then((m) => m.MatchCardModal),
+  { ssr: false },
+);
 
 const courtColors = [
   { bg: "bg-green-500", text: "text-green-600", light: "bg-green-50", border: "border-green-500" },
@@ -21,102 +26,40 @@ const courtColors = [
   { bg: "bg-rose-500", text: "text-rose-600", light: "bg-rose-50", border: "border-rose-500" },
 ];
 
-export default function ScoreboardLivePage() {
+function ScoreboardLiveInner() {
   useWakeLock();
   const { schedules, members, tournaments, loaded } = useControlData(0);
   const [matches, setMatches] = useState<ApiMatch[]>([]);
   const matchesLoadedRef = useRef(false);
-  const liveScoresRef = useRef<Record<string, Record<string, unknown>>>({});
-  const [, setLiveTick] = useState(0);
+  const fetchMatchesRef = useRef<() => void>(() => {});
+  const [refreshing, setRefreshing] = useState(false);
   useEffect(() => {
     const fromUrl = new URLSearchParams(window.location.search).get("pbId") || "";
     const pbId = JSON.parse(localStorage.getItem("user") || "{}").pbId || fromUrl;
     function fetchMatches() {
       fetch("/api/matches", { headers: { "x-pb-id": pbId } })
         .then((r) => r.json())
-        .then((data) => {
-          const fb = liveScoresRef.current;
-          const merged = data.map((m: ApiMatch) => {
-            const live = fb[m.id];
-            if (!live) return m;
-            const liveStatus = (live.status as string) || m.status;
-            if (liveStatus === "completed") return { ...m, status: "completed", winnerTeam: (live.winnerTeam as number) ?? m.winnerTeam };
-            return {
-              ...m,
-              courtNumber: (live.courtNumber as number) ?? m.courtNumber,
-              scoreTeam1: (live.scoreTeam1 as number) ?? m.scoreTeam1,
-              scoreTeam2: (live.scoreTeam2 as number) ?? m.scoreTeam2,
-              scoreTeam1Game2: (live.scoreTeam1Game2 as number) ?? m.scoreTeam1Game2,
-              scoreTeam2Game2: (live.scoreTeam2Game2 as number) ?? m.scoreTeam2Game2,
-              scoreTeam1Game3: (live.scoreTeam1Game3 as number) ?? m.scoreTeam1Game3,
-              scoreTeam2Game3: (live.scoreTeam2Game3 as number) ?? m.scoreTeam2Game3,
-              status: liveStatus,
-              winnerTeam: (live.winnerTeam as number) ?? m.winnerTeam,
-              team1Player1Id: (live?.team1Player1Id as string) ?? m.team1Player1Id,
-              team1Player2Id: (live?.team1Player2Id as string) ?? m.team1Player2Id,
-              team2Player1Id: (live?.team2Player1Id as string) ?? m.team2Player1Id,
-              team2Player2Id: (live?.team2Player2Id as string) ?? m.team2Player2Id,
-              lastScorer: (live.lastScorer as number) ?? (m as unknown as Record<string, unknown>).lastScorer ?? null,
-            };
-          });
-          setMatches(merged);
+        .then((data: ApiMatch[]) => {
+          setMatches(data);
           matchesLoadedRef.current = true;
         })
-        .catch(() => { matchesLoadedRef.current = true; });
+        .catch(() => { matchesLoadedRef.current = true; })
+        .finally(() => { setRefreshing(false); });
     }
+    fetchMatchesRef.current = fetchMatches;
     fetchMatches();
-    if (isFirebaseConfigured()) {
-      const seen = new Set<string>();
-      const unsub = listenAllLiveScores((scores) => {
-        liveScoresRef.current = scores;
-        setMatches((prev) => {
-          const seenIds = new Set(prev.map((m) => m.id));
-          const newIds = Object.keys(scores).filter((id) => !seenIds.has(id) && !seen.has(id));
-          if (newIds.length > 0) {
-            newIds.forEach((id) => seen.add(id));
-            const pbId = JSON.parse(localStorage.getItem("user") || "{}").pbId || new URLSearchParams(window.location.search).get("pbId") || "";
-            fetch(`/api/matches?ids=${newIds.join(",")}`, { headers: { "x-pb-id": pbId } })
-              .then((r) => { if (r.ok) return r.json(); throw new Error(); })
-              .then((newMatches) => {
-                setMatches((p) => {
-                  const existing = new Set(p.map((m) => m.id));
-                  return [...p, ...newMatches.filter((m: ApiMatch) => !existing.has(m.id))];
-                });
-              })
-              .catch(() => {});
-          }
-          const merged = prev.map((m) => {
-            const live = scores[m.id];
-            if (!live) return m;
-            const liveStatus = (live.status as string) || m.status;
-            if (liveStatus === "completed") return { ...m, status: "completed", winnerTeam: (live.winnerTeam as number) ?? m.winnerTeam };
-            return {
-              ...m,
-              courtNumber: (live.courtNumber as number) ?? m.courtNumber,
-              scoreTeam1: (live.scoreTeam1 as number) ?? m.scoreTeam1,
-              scoreTeam2: (live.scoreTeam2 as number) ?? m.scoreTeam2,
-              scoreTeam1Game2: (live.scoreTeam1Game2 as number) ?? m.scoreTeam1Game2,
-              scoreTeam2Game2: (live.scoreTeam2Game2 as number) ?? m.scoreTeam2Game2,
-              scoreTeam1Game3: (live.scoreTeam1Game3 as number) ?? m.scoreTeam1Game3,
-              scoreTeam2Game3: (live.scoreTeam2Game3 as number) ?? m.scoreTeam2Game3,
-              status: liveStatus,
-              winnerTeam: (live.winnerTeam as number) ?? m.winnerTeam,
-              team1Player1Id: (live?.team1Player1Id as string) ?? m.team1Player1Id,
-              team1Player2Id: (live?.team1Player2Id as string) ?? m.team1Player2Id,
-              team2Player1Id: (live?.team2Player1Id as string) ?? m.team2Player1Id,
-              team2Player2Id: (live?.team2Player2Id as string) ?? m.team2Player2Id,
-              lastScorer: (live.lastScorer as number) ?? (m as unknown as Record<string, unknown>).lastScorer ?? null,
-            };
-          });
-          return merged;
-        });
-      });
-      return () => { if (unsub) unsub(); };
-    }
-    const es = new EventSource(`/api/matches/stream${pbId ? `?pbId=${pbId}` : ""}`);
-    es.onmessage = fetchMatches;
-    return () => { es.close(); };
+    // Tidak ada realtime: cukup muat ulang saat tab kembali terlihat.
+    const onVis = () => {
+      if (document.visibilityState === "visible") fetchMatches();
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => { document.removeEventListener("visibilitychange", onVis); };
   }, []);
+
+  function handleManualRefresh() {
+    setRefreshing(true);
+    fetchMatchesRef.current();
+  }
 
   const [selSparingId, setSelSparingId] = useState<string | null>(null);
   const [selTournamentId, setSelTournamentId] = useState<string | null>(null);
@@ -370,8 +313,17 @@ export default function ScoreboardLivePage() {
             <div className="absolute -bottom-10 -right-10 h-40 w-40 rounded-full bg-white/5 blur-2xl" />
           </div>
           <div className="relative mx-auto max-w-6xl px-4 sm:px-6">
-            <h1 className="text-xl font-bold text-white sm:text-2xl">Scoreboard Live</h1>
-            <p className="mt-1 text-sm font-medium text-white/70">Pilih sparing, league, atau mabar</p>
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h1 className="text-xl font-bold text-white sm:text-2xl">Scoreboard Live</h1>
+                <p className="mt-1 text-sm font-medium text-white/70">Pilih sparing, league, atau mabar</p>
+              </div>
+              <button onClick={handleManualRefresh} title="Refresh data"
+                className="flex shrink-0 items-center gap-1.5 rounded-full bg-white/15 px-3 py-1.5 text-xs font-semibold text-white shadow-sm backdrop-blur-sm transition-colors hover:bg-white/25">
+                <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
+                <span className="hidden sm:inline">Refresh</span>
+              </button>
+            </div>
           </div>
         </div>
         <div className="relative mx-auto max-w-6xl px-4 py-4 sm:px-6 sm:py-6">
@@ -380,6 +332,24 @@ export default function ScoreboardLivePage() {
               <LoadingSpinner />
             </div>
           ) : (<>
+            {/* Turn Int */}
+            <h2 className="mb-3 text-sm font-bold text-gray-700">Turn Int</h2>
+            <div className="mb-8 grid gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3">
+              <a href="/scoreboard-live?mode=turn-int"
+                className="group relative overflow-hidden rounded-2xl border border-gray-200 bg-white p-4 text-left shadow-sm transition-all hover:shadow-md hover:border-[var(--color-primary)] sm:p-5">
+                <div className="flex items-start gap-3 sm:gap-4">
+                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-fuchsia-500 to-fuchsia-600 sm:h-14 sm:w-14">
+                    <Trophy className="h-6 w-6 text-white" />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <h3 className="text-sm font-bold text-gray-900 sm:text-base">Turnamen Internal (Turn Int)</h3>
+                    <p className="mt-0.5 text-xs text-gray-500">Hasil pertandingan & klasemen tim</p>
+                    <span className="mt-2 text-xs text-gray-400">Skor tampil setelah wasit menyimpannya</span>
+                  </div>
+                </div>
+              </a>
+            </div>
+
             {/* Sparing */}
             <h2 className="mb-3 text-sm font-bold text-gray-700">Sparing</h2>
             {sparings.length === 0 ? (
@@ -489,11 +459,18 @@ export default function ScoreboardLivePage() {
                 <h1 className="mt-2 text-lg font-bold text-white sm:text-xl">{tournamentDetail?.name || "League"}</h1>
                 <p className="text-xs text-white/60">{tournamentTeams.length} tim · {tournamentScheds.length} sesi</p>
               </div>
-              <button onClick={handleShare}
-                className="flex items-center gap-1 rounded bg-white/15 px-2 py-1 text-xs text-white transition-colors hover:bg-white/25">
-                {copied ? <Check className="size-3" /> : <Share2 className="size-3" />}
-                {copied ? "Disalin" : "Bagikan"}
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button onClick={handleManualRefresh} title="Refresh data"
+                  className="flex items-center gap-1 rounded bg-white/15 px-2 py-1 text-xs text-white transition-colors hover:bg-white/25">
+                  <RefreshCw className={`size-3 ${refreshing ? "animate-spin" : ""}`} />
+                  <span className="hidden sm:inline">Refresh</span>
+                </button>
+                <button onClick={handleShare}
+                  className="flex items-center gap-1 rounded bg-white/15 px-2 py-1 text-xs text-white transition-colors hover:bg-white/25">
+                  {copied ? <Check className="size-3" /> : <Share2 className="size-3" />}
+                  {copied ? "Disalin" : "Bagikan"}
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -555,16 +532,16 @@ export default function ScoreboardLivePage() {
               </div>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:gap-3 lg:grid-cols-3">
                 {(() => {
-                  const liveIdx = courts.findIndex((_, i) => tourneyMatches.some((m) => m.courtNumber === i + 1 && m.status !== "completed" && ((liveScoresRef.current[m.id]?.scoreTeam1 != null) || (liveScoresRef.current[m.id]?.scoreTeam2 != null))));
-                  return courts.map((court, i) => {
+                const isStarted = (m: ApiMatch) => m.status !== "completed" && (m.scoreTeam1 != null || m.scoreTeam2 != null);
+                const liveIdx = courts.findIndex((_, i) => tourneyMatches.some((m) => m.courtNumber === i + 1 && isStarted(m)));
+                return courts.map((court, i) => {
                   const color = courtColors[i % courtColors.length];
-                  const liveMatches = tourneyMatches.filter((m) => m.courtNumber === i + 1 && m.status !== "completed" && ((liveScoresRef.current[m.id]?.scoreTeam1 != null) || (liveScoresRef.current[m.id]?.scoreTeam2 != null)));
-                  const live = liveMatches.find((m) => liveScoresRef.current[m.id]?.isActive === true) || liveMatches[0] || null;
+                  const liveMatches = tourneyMatches.filter((m) => m.courtNumber === i + 1 && isStarted(m))
+                    .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+                  const live = liveMatches[0] || null;
                   const hasLive = !!live;
                   const isFeatured = hasLive && i === liveIdx;
                   const serveTeam = live ? (() => {
-                    const raw = live && liveScoresRef.current[live.id]?.lastScorer as number | undefined;
-                    if (raw != null) return raw;
                     const s1 = live.scoreTeam1 || 0;
                     const s2 = live.scoreTeam2 || 0;
                     if (s1 > s2) return 1;
@@ -839,6 +816,11 @@ export default function ScoreboardLivePage() {
           <div className="flex items-center justify-between gap-2">
             <h1 className="text-[10px] font-bold tracking-wider uppercase sm:text-xs">{isMabarMode ? "MABAR" : `${(pbName || "PB").toUpperCase()} vs ${(selectedSparing?.sparingOpponent || "—").toUpperCase()}`}</h1>
             <div className="flex items-center gap-1 text-[10px] sm:text-xs">
+              <button onClick={handleManualRefresh} title="Refresh data"
+                className="flex items-center gap-1 rounded bg-white/15 px-1.5 py-1 font-semibold text-white transition-colors hover:bg-white/25">
+                <RefreshCw className={`size-3 ${refreshing ? "animate-spin" : ""}`} />
+                <span className="hidden sm:inline">Refresh</span>
+              </button>
               {!isMabarMode && selectedSparing && (() => {
                 const hp = JSON.parse(localStorage.getItem("user") || "{}").pbId || new URLSearchParams(window.location.search).get("pbId") || "";
                 return (
@@ -930,25 +912,25 @@ export default function ScoreboardLivePage() {
             </div>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:gap-3 lg:grid-cols-3">
               {(() => {
-                const liveIdx = courts.findIndex((_, i) => sparingMatches.some((m) => m.courtNumber === i + 1 && m.status !== "completed" && ((liveScoresRef.current[m.id]?.scoreTeam1 != null) || (liveScoresRef.current[m.id]?.scoreTeam2 != null))));
+                const isStarted = (m: ApiMatch) => m.status !== "completed" && (m.scoreTeam1 != null || m.scoreTeam2 != null);
+                const liveIdx = courts.findIndex((_, i) => sparingMatches.some((m) => m.courtNumber === i + 1 && isStarted(m)));
                 return courts.map((court, i) => {
                 const color = courtColors[i % courtColors.length];
-                const liveMatches = sparingMatches.filter((m) => m.courtNumber === i + 1 && m.status !== "completed" && ((liveScoresRef.current[m.id]?.scoreTeam1 != null) || (liveScoresRef.current[m.id]?.scoreTeam2 != null)));
-                const live = liveMatches.find((m) => liveScoresRef.current[m.id]?.isActive === true) || liveMatches[0] || null;
+                const liveMatches = sparingMatches.filter((m) => m.courtNumber === i + 1 && isStarted(m))
+                  .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+                const live = liveMatches[0] || null;
                 const hasLive = !!live;
                 const isFeatured = hasLive && i === liveIdx;
                 const serveTeam = live ? (() => {
-                  const raw = live && liveScoresRef.current[live.id]?.lastScorer as number | undefined;
-                  if (raw != null) return raw;
                   const s1 = live.scoreTeam1 || 0;
                   const s2 = live.scoreTeam2 || 0;
                   if (s1 > s2) return 1;
                   if (s2 > s1) return 2;
                   return null;
                 })() : null;
-                const isSwappedLive = !!(live && live && liveScoresRef.current[live.id]?.isSwapped);
-                const displayLive = live && isSwappedLive ? { ...live, team1Player1Id: live?.team2Player1Id, team1Player2Id: live?.team2Player2Id, team2Player1Id: live?.team1Player1Id, team2Player2Id: live?.team1Player2Id, scoreTeam1: live.scoreTeam2, scoreTeam2: live.scoreTeam1, scoreTeam1Game2: live.scoreTeam2Game2, scoreTeam2Game2: live.scoreTeam1Game2, scoreTeam1Game3: live.scoreTeam2Game3, scoreTeam2Game3: live.scoreTeam1Game3 } as typeof live : live;
-                const displayServeTeam = isSwappedLive ? (serveTeam === 1 ? 2 : serveTeam === 2 ? 1 : null) : serveTeam;                return (
+                const displayLive = live;
+                const displayServeTeam = serveTeam;
+                return (
                   <div key={i} className={`relative flex min-h-[150px] min-w-0 flex-col overflow-hidden rounded-xl border-2 bg-white p-3 shadow-sm sm:min-h-[170px] sm:p-4 ${hasLive ? color.border : "border-gray-200"}`}>
                     <div className="flex items-center justify-between gap-2">
                       <h3 className={`flex items-center gap-1.5 font-bold text-gray-900 ${isFeatured ? "text-base sm:text-lg" : "text-sm sm:text-base"}`}>
@@ -1202,6 +1184,38 @@ export default function ScoreboardLivePage() {
     })()}
     </>
   );
+}
+
+/**
+ * Entry point Live Score.
+ * ?mode=turn-int menampilkan scoreboard Turn Int (tidak realtime:
+ * data dimuat saat dibuka, tab terlihat, atau tombol Refresh).
+ */
+export default function ScoreboardLivePage() {
+  const [turnIntId, setTurnIntId] = useState<string | null | undefined>(undefined);
+
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("mode") === "turn-int") {
+        setTurnIntId(params.get("id") || params.get("tournamentId") || "");
+        return;
+      }
+    } catch {}
+    setTurnIntId(null);
+  }, []);
+
+  if (turnIntId === undefined) {
+    return (
+      <div className="flex min-h-screen items-center justify-center">
+        <LoadingSpinner />
+      </div>
+    );
+  }
+  if (turnIntId !== null) {
+    return <TurnIntScoreboardPanel initialId={turnIntId} />;
+  }
+  return <ScoreboardLiveInner />;
 }
 
 
