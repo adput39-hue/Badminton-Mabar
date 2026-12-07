@@ -3,38 +3,56 @@
 import { useMemo, useRef, useState } from "react";
 import { apiFetch } from "@/lib/api-store";
 import { useToast } from "@/components/toast";
-import { CLASS_QUOTA, GENDER_QUOTA, teamProgress } from "@/lib/internal-stats";
+import { teamProgress } from "@/lib/internal-stats";
 import type { ApiInternalPlayer } from "@/lib/api-types";
-import { Plus, Pencil, Trash2, Upload, Download, Search, Mars, Venus } from "lucide-react";
+import { Plus, Pencil, Trash2, Upload, Download, Search, Mars, Venus, Sparkles } from "lucide-react";
 import type { TurnIntTabProps } from "./types";
 
-const CLASSES = ["D", "E", "F", "G"];
+function parseClassQuotas(json: string | undefined | null): Record<string, number> {
+  try {
+    const o = JSON.parse(json || "");
+    if (o && typeof o === "object" && !Array.isArray(o)) {
+      const out: Record<string, number> = {};
+      for (const [k, v] of Object.entries(o as Record<string, unknown>)) {
+        const key = String(k).trim().toUpperCase();
+        if (/^[A-Z]$/.test(key)) out[key] = Math.max(0, Math.trunc(Number(v)) || 0);
+      }
+      if (Object.keys(out).length) return out;
+    }
+  } catch {}
+  return { D: 2, E: 2, F: 3, G: 3 };
+}
 
 export function PlayersTab({ detail, reload }: TurnIntTabProps) {
   const { toast } = useToast();
   const { tournament, teams, players } = detail;
+  const classQuotas = parseClassQuotas(tournament.classQuotas);
+  const classes = Object.keys(classQuotas).sort();
+  const quotaMale = tournament.quotaMale ?? 5;
+  const quotaFemale = tournament.quotaFemale ?? 5;
   const fileRef = useRef<HTMLInputElement>(null);
   const [search, setSearch] = useState("");
   const [filterTeam, setFilterTeam] = useState("all");
-  const [form, setForm] = useState({ name: "", teamId: teams[0]?.id || "", class: "D", gender: "L", note: "" });
+  const [form, setForm] = useState({ name: "", teamId: "", class: classes[0] || "D", gender: "L", note: "" });
   const [editId, setEditId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [assigning, setAssigning] = useState(false);
 
   const filtered = useMemo(() => players
-    .filter((p) => filterTeam === "all" || p.teamId === filterTeam)
+    .filter((p) => filterTeam === "all" || (filterTeam === "unassigned" ? !p.teamId : p.teamId === filterTeam))
     .filter((p) => !search.trim() || p.name.toLowerCase().includes(search.toLowerCase()))
-    .sort((a, b) => a.teamId.localeCompare(b.teamId) || a.class.localeCompare(b.class) || a.name.localeCompare(b.name)),
+    .sort((a, b) => (a.teamId || "").localeCompare(b.teamId || "") || a.class.localeCompare(b.class) || a.name.localeCompare(b.name)),
   [players, filterTeam, search]);
 
   function startEdit(player: ApiInternalPlayer) {
     setEditId(player.id);
-    setForm({ name: player.name, teamId: player.teamId, class: player.class, gender: player.gender, note: player.note || "" });
+    setForm({ name: player.name, teamId: player.teamId || "", class: player.class, gender: player.gender, note: player.note || "" });
   }
 
   function resetForm() {
     setEditId(null);
-    setForm({ name: "", teamId: teams[0]?.id || "", class: "D", gender: "L", note: "" });
+    setForm({ name: "", teamId: "", class: classes[0] || "D", gender: "L", note: "" });
   }
 
   async function savePlayer() {
@@ -126,6 +144,27 @@ export function PlayersTab({ detail, reload }: TurnIntTabProps) {
     }
   }
 
+  async function autoAssign() {
+    const unassigned = players.filter((p) => !p.teamId).length;
+    if (!unassigned) {
+      toast("error", "Tidak ada pemain yang belum diatur timnya.");
+      return;
+    }
+    if (!window.confirm(`Bagikan ${unassigned} pemain yang belum punya tim ke ${teams.length} tim secara otomatis berdasarkan kuota class & gender di Setup?\n\nPemain yang sudah punya tim tidak diubah.`)) return;
+    setAssigning(true);
+    try {
+      const res = await apiFetch<{ assigned: number }>(`/api/internal/${tournament.id}/players/auto-assign`, {
+        method: "POST", body: JSON.stringify({}),
+      });
+      toast("success", `${res.assigned} pemain berhasil diatur ke tim`);
+      await reload();
+    } catch (err) {
+      toast("error", "Gagal mengatur tim otomatis: " + (err as Error).message);
+    } finally {
+      setAssigning(false);
+    }
+  }
+
   return (
     <div className="space-y-5">
       <section className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
@@ -138,6 +177,9 @@ export function PlayersTab({ detail, reload }: TurnIntTabProps) {
             <button onClick={() => fileRef.current?.click()} disabled={importing} className="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 px-3 py-2 text-sm hover:bg-gray-50 disabled:opacity-50">
               <Upload className="h-4 w-4" /> {importing ? "Mengimpor..." : "Import .xlsx"}
             </button>
+            <button onClick={autoAssign} disabled={assigning} className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-2 text-sm font-semibold text-white hover:bg-[var(--color-primary-hover)] disabled:opacity-50">
+              <Sparkles className="h-4 w-4" /> {assigning ? "Mengatur..." : "Atur Tim Otomatis"}
+            </button>
             <input ref={fileRef} type="file" accept=".xlsx,.xls" className="hidden" onChange={handleImport} />
           </div>
         </div>
@@ -148,12 +190,13 @@ export function PlayersTab({ detail, reload }: TurnIntTabProps) {
           </label>
           <label className="text-sm"><span className="mb-1 block font-medium">Tim</span>
             <select className="w-full rounded-lg border border-gray-300 px-3 py-2" value={form.teamId} onChange={(e) => setForm({ ...form, teamId: e.target.value })}>
+              <option value="">Belum diatur</option>
               {teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
             </select>
           </label>
           <label className="text-sm"><span className="mb-1 block font-medium">Class</span>
             <select className="w-full rounded-lg border border-gray-300 px-3 py-2" value={form.class} onChange={(e) => setForm({ ...form, class: e.target.value })}>
-              {CLASSES.map((c) => <option key={c} value={c}>{c}</option>)}
+              {classes.map((c) => <option key={c} value={c}>{c}</option>)}
             </select>
           </label>
           <label className="text-sm"><span className="mb-1 block font-medium">Gender</span>
@@ -187,6 +230,7 @@ export function PlayersTab({ detail, reload }: TurnIntTabProps) {
           </div>
           <select className="rounded-lg border border-gray-300 px-3 py-2 text-sm" value={filterTeam} onChange={(e) => setFilterTeam(e.target.value)}>
             <option value="all">Semua tim</option>
+            <option value="unassigned">Belum diatur</option>
             {teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
           </select>
         </div>
@@ -200,16 +244,16 @@ export function PlayersTab({ detail, reload }: TurnIntTabProps) {
                   <span>{team.name}</span><span>{progress.total} pemain</span>
                 </div>
                 <div className="flex flex-wrap gap-1">
-                  {CLASSES.map((c) => (
-                    <span key={c} className={`rounded px-1.5 py-0.5 ${progress.byClass[c] >= CLASS_QUOTA[c] ? "bg-green-100 text-green-700" : "bg-white text-gray-500"}`}>
-                      {c} {progress.byClass[c]}/{CLASS_QUOTA[c]}
+                  {classes.map((c) => (
+                    <span key={c} className={`rounded px-1.5 py-0.5 ${(progress.byClass[c] || 0) >= (classQuotas[c] || 0) ? "bg-green-100 text-green-700" : "bg-white text-gray-500"}`}>
+                      {c} {progress.byClass[c] || 0}/{classQuotas[c] || 0}
                     </span>
                   ))}
-                  <span className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 ${progress.byGender.L >= GENDER_QUOTA.L ? "bg-green-100 text-green-700" : "bg-white text-gray-500"}`}>
-                    <Mars className="h-3 w-3" />{progress.byGender.L}/{GENDER_QUOTA.L}
+                  <span className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 ${progress.byGender.L >= quotaMale ? "bg-green-100 text-green-700" : "bg-white text-gray-500"}`}>
+                    <Mars className="h-3 w-3" />{progress.byGender.L}/{quotaMale}
                   </span>
-                  <span className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 ${progress.byGender.P >= GENDER_QUOTA.P ? "bg-green-100 text-green-700" : "bg-white text-gray-500"}`}>
-                    <Venus className="h-3 w-3" />{progress.byGender.P}/{GENDER_QUOTA.P}
+                  <span className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 ${progress.byGender.P >= quotaFemale ? "bg-green-100 text-green-700" : "bg-white text-gray-500"}`}>
+                    <Venus className="h-3 w-3" />{progress.byGender.P}/{quotaFemale}
                   </span>
                 </div>
               </div>
@@ -226,7 +270,7 @@ export function PlayersTab({ detail, reload }: TurnIntTabProps) {
               {filtered.map((p) => (
                 <tr key={p.id} className="border-b border-gray-100 last:border-0">
                   <td className="py-2 font-medium">{p.name}</td>
-                  <td>{teams.find((t) => t.id === p.teamId)?.name || "-"}</td>
+                  <td>{p.teamId ? teams.find((t) => t.id === p.teamId)?.name || "-" : <span className="rounded bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-700">Belum diatur</span>}</td>
                   <td><span className="rounded bg-[var(--color-primary)]/10 px-2 py-0.5 text-xs font-semibold text-[var(--color-primary)]">{p.class}</span></td>
                   <td>{p.gender === "L" ? <Mars className="inline h-4 w-4 text-blue-500" /> : <Venus className="inline h-4 w-4 text-pink-500" />}</td>
                   <td className="text-gray-500">{p.note || "-"}</td>

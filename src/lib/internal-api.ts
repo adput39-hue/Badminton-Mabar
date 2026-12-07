@@ -19,7 +19,7 @@ function normalizeCategory(v: unknown): string | null {
   const s = String(v ?? "").trim().toUpperCase().replace(/\s+/g, "");
   if (!s) return null;
   if ((VALID_CATEGORIES as readonly string[]).includes(s)) return s;
-  return /^[DEFG]-[DEFG]$/.test(s) ? s : null;
+  return /^[A-Z]-[A-Z]$/.test(s) ? s : null;
 }
 
 function categoryClasses(category: string | null): [string, string] | null {
@@ -27,6 +27,41 @@ function categoryClasses(category: string | null): [string, string] | null {
   const parts = category.split("-");
   if (parts.length !== 2) return null;
   return [parts[0], parts[1]];
+}
+
+const DEFAULT_CLASS_QUOTAS: Record<string, number> = { D: 2, E: 2, F: 3, G: 3 };
+
+/** Daftar class dinamis per turnamen, mis. { "C": 2, "D": 2, "E": 3, "F": 1 }. */
+function parseClassQuotas(v: unknown): Record<string, number> {
+  let obj: unknown = v;
+  if (typeof v === "string") {
+    try { obj = JSON.parse(v); } catch { obj = null; }
+  }
+  if (obj && typeof obj === "object" && !Array.isArray(obj)) {
+    const out: Record<string, number> = {};
+    for (const [k, val] of Object.entries(obj as Record<string, unknown>)) {
+      const key = String(k).trim().toUpperCase();
+      if (!/^[A-Z]$/.test(key)) continue;
+      const n = Math.trunc(Number(val));
+      out[key] = Number.isFinite(n) ? Math.max(0, n) : 0;
+    }
+    if (Object.keys(out).length) return out;
+  }
+  return { ...DEFAULT_CLASS_QUOTAS };
+}
+
+function parsePairCategories(v: unknown): string[] {
+  const raw: string[] = Array.isArray(v) ? v.map(String) : String(v ?? "").split(",");
+  const out: string[] = [];
+  for (const item of raw) {
+    const c = normalizeCategory(item);
+    if (c && !out.includes(c)) out.push(c);
+  }
+  return out.length ? out : [...VALID_CATEGORIES];
+}
+
+function quotaInt(v: unknown, fallback: number): number {
+  return Math.max(0, intValue(v, fallback));
 }
 
 function getPbId(request: Request, body?: Body): string {
@@ -60,7 +95,7 @@ function intValue(v: unknown, fallback: number): number {
 
 function normalizeClass(v: unknown): string {
   const s = str(v).toUpperCase();
-  return (VALID_CLASSES as readonly string[]).includes(s) ? s : "D";
+  return /^[A-Z]$/.test(s) ? s : "D";
 }
 
 function normalizeGender(v: unknown): string {
@@ -195,6 +230,10 @@ export async function internalCreate(request: Request) {
         pbId,
         name,
         eventDate: normalizeEventDate(body.eventDate),
+        classQuotas: JSON.stringify(parseClassQuotas(body.classQuotas)),
+        pairCategories: parsePairCategories(body.pairCategories).join(","),
+        quotaMale: quotaInt(body.quotaMale, 5),
+        quotaFemale: quotaInt(body.quotaFemale, 5),
         targetScore: Math.max(1, intValue(body.targetScore, 30)),
         courtCount: Math.max(1, intValue(body.courtCount, 4)),
         roundCount: Math.max(1, intValue(body.roundCount, 9)),
@@ -234,6 +273,10 @@ export async function internalUpdate(request: Request, { params }: Ctx<{ id: str
     const data: Prisma.InternalTournamentUpdateInput = {};
     if (body.name !== undefined) data.name = str(body.name);
     if (body.eventDate !== undefined) data.eventDate = normalizeEventDate(body.eventDate);
+    if (body.classQuotas !== undefined) data.classQuotas = JSON.stringify(parseClassQuotas(body.classQuotas));
+    if (body.pairCategories !== undefined) data.pairCategories = parsePairCategories(body.pairCategories).join(",");
+    if (body.quotaMale !== undefined) data.quotaMale = quotaInt(body.quotaMale, 5);
+    if (body.quotaFemale !== undefined) data.quotaFemale = quotaInt(body.quotaFemale, 5);
     if (body.targetScore !== undefined) data.targetScore = Math.max(1, intValue(body.targetScore, 30));
     if (body.courtCount !== undefined) data.courtCount = Math.max(1, intValue(body.courtCount, 4));
     if (body.roundCount !== undefined) data.roundCount = Math.max(1, intValue(body.roundCount, 9));
@@ -314,17 +357,20 @@ export async function internalPlayerCreate(request: Request, { params }: Ctx<{ i
   try {
     const { id } = await params;
     const body = (await request.json()) as Body;
-    if (!(await ownedTournament(request, id, body))) return err("Turnamen tidak ditemukan", 404);
     const name = str(body.name);
     const teamId = str(body.teamId);
-    if (!name || !teamId) return err("Nama dan tim wajib diisi");
-    const team = await prisma.internalTeam.findFirst({ where: { id: teamId, tournamentId: id } });
-    if (!team) return err("Tim tidak ditemukan di turnamen ini");
+    if (!name) return err("Nama wajib diisi");
+    const [tournament, team] = await Promise.all([
+      ownedTournament(request, id, body),
+      teamId ? prisma.internalTeam.findFirst({ where: { id: teamId, tournamentId: id } }) : Promise.resolve(null),
+    ]);
+    if (!tournament) return err("Turnamen tidak ditemukan", 404);
+    if (teamId && !team) return err("Tim tidak ditemukan di turnamen ini");
 
     const player = await prisma.internalPlayer.create({
       data: {
         tournamentId: id,
-        teamId,
+        teamId: teamId || null,
         name,
         class: normalizeClass(body.class),
         gender: normalizeGender(body.gender),
@@ -341,18 +387,27 @@ export async function internalPlayerUpdate(request: Request, { params }: Ctx<{ i
   try {
     const { id, playerId } = await params;
     const body = (await request.json()) as Body;
-    if (!(await ownedTournament(request, id, body))) return err("Turnamen tidak ditemukan", 404);
+    const [tournament, team, found] = await Promise.all([
+      ownedTournament(request, id, body),
+      body.teamId !== undefined && str(body.teamId)
+        ? prisma.internalTeam.findFirst({ where: { id: str(body.teamId), tournamentId: id } })
+        : Promise.resolve(null),
+      prisma.internalPlayer.findFirst({ where: { id: playerId, tournamentId: id } }),
+    ]);
+    if (!tournament) return err("Turnamen tidak ditemukan", 404);
     const data: Prisma.InternalPlayerUpdateInput = {};
     if (body.name !== undefined) data.name = str(body.name);
     if (body.teamId !== undefined) {
-      const team = await prisma.internalTeam.findFirst({ where: { id: str(body.teamId), tournamentId: id } });
-      if (!team) return err("Tim tidak ditemukan di turnamen ini");
-      data.team = { connect: { id: team.id } };
+      if (!str(body.teamId)) {
+        data.team = { disconnect: true };
+      } else {
+        if (!team) return err("Tim tidak ditemukan di turnamen ini");
+        data.team = { connect: { id: team.id } };
+      }
     }
     if (body.class !== undefined) data.class = normalizeClass(body.class);
     if (body.gender !== undefined) data.gender = normalizeGender(body.gender);
     if (body.note !== undefined) data.note = str(body.note) || null;
-    const found = await prisma.internalPlayer.findFirst({ where: { id: playerId, tournamentId: id } });
     if (!found) return err("Pemain tidak ditemukan", 404);
     const player = await prisma.internalPlayer.update({ where: { id: playerId }, data });
     return NextResponse.json(player);
@@ -401,11 +456,14 @@ export async function internalPlayersImport(request: Request, { params }: Ctx<{ 
       }
       seen.add(key);
       const teamRaw = str(r.team || r.teamId);
-      const teamId = teamByName.get(teamRaw.toLowerCase()) || teams.find((t) => t.id === teamRaw)?.id;
-      if (!teamId) {
-        errors.push(`Baris ${i + 2}: tim "${teamRaw || "-"}" tidak ditemukan, dilewati`);
-        seen.delete(key);
-        return;
+      let teamId: string | null = null;
+      if (teamRaw) {
+        teamId = teamByName.get(teamRaw.toLowerCase()) || teams.find((t) => t.id === teamRaw)?.id || null;
+        if (!teamId) {
+          errors.push(`Baris ${i + 2}: tim "${teamRaw}" tidak ditemukan, dilewati`);
+          seen.delete(key);
+          return;
+        }
       }
       toCreate.push({
         tournamentId: id,
@@ -421,6 +479,65 @@ export async function internalPlayersImport(request: Request, { params }: Ctx<{ 
     return NextResponse.json({ imported: toCreate.length, skipped: raw.length - toCreate.length, errors });
   } catch (error) {
     console.error("POST /api/internal/[id]/players/import error:", error);
+    return err(String(error), 500);
+  }
+}
+
+/**
+ * Bagikan pemain yang belum punya tim ke tim-tim secara otomatis.
+ * Prioritas: tim yang masih butuh class pemain ini, lalu yang masih butuh
+ * gender pemain ini, lalu tim dengan pemain paling sedikit. Seri = acak.
+ * Pemain yang sudah punya tim tidak diubah.
+ */
+export async function internalPlayersAutoAssign(request: Request, { params }: Ctx<{ id: string }>) {
+  try {
+    const { id } = await params;
+    const tournament = await ownedTournament(request, id);
+    if (!tournament) return err("Turnamen tidak ditemukan", 404);
+
+    const [teams, players] = await Promise.all([
+      prisma.internalTeam.findMany({ where: { tournamentId: id }, orderBy: { createdAt: "asc" } }),
+      prisma.internalPlayer.findMany({ where: { tournamentId: id }, orderBy: { createdAt: "asc" } }),
+    ]);
+    if (!teams.length) return err("Belum ada tim untuk membagikan pemain");
+
+    const quotas = parseClassQuotas(tournament.classQuotas);
+    const counts = new Map<string, { total: number; byClass: Map<string, number>; byGender: Map<string, number> }>();
+    for (const t of teams) counts.set(t.id, { total: 0, byClass: new Map(), byGender: new Map() });
+    for (const p of players) {
+      if (!p.teamId) continue;
+      const c = counts.get(p.teamId);
+      if (!c) continue;
+      c.total++;
+      c.byClass.set(p.class, (c.byClass.get(p.class) || 0) + 1);
+      c.byGender.set(p.gender, (c.byGender.get(p.gender) || 0) + 1);
+    }
+
+    const unassigned = shuffle(players.filter((p) => !p.teamId));
+    let assigned = 0;
+    await prisma.$transaction(async (tx) => {
+      for (const p of unassigned) {
+        const needClass = (t: (typeof teams)[number]) => (quotas[p.class] ?? 0) - (counts.get(t.id)?.byClass.get(p.class) || 0);
+        const needGender = (t: (typeof teams)[number]) =>
+          (p.gender === "L" ? tournament.quotaMale : tournament.quotaFemale) - (counts.get(t.id)?.byGender.get(p.gender) || 0);
+        const candidates = shuffle(teams);
+        candidates.sort((a, b) =>
+          needClass(b) - needClass(a) ||
+          needGender(b) - needGender(a) ||
+          (counts.get(a.id)?.total || 0) - (counts.get(b.id)?.total || 0)
+        );
+        const chosen = candidates[0];
+        await tx.internalPlayer.update({ where: { id: p.id }, data: { teamId: chosen.id } });
+        const c = counts.get(chosen.id)!;
+        c.total++;
+        c.byClass.set(p.class, (c.byClass.get(p.class) || 0) + 1);
+        c.byGender.set(p.gender, (c.byGender.get(p.gender) || 0) + 1);
+        assigned++;
+      }
+    });
+
+    return NextResponse.json({ assigned, totalUnassigned: unassigned.length });
+  } catch (error) {
     return err(String(error), 500);
   }
 }
@@ -746,7 +863,7 @@ export async function internalGenerate(request: Request, { params }: Ctx<{ id: s
     }
 
     const fixtures: Fixture[] = [];
-    for (const category of VALID_CATEGORIES) {
+    for (const category of parsePairCategories(tournament.pairCategories)) {
       for (let i = 0; i < teams.length; i++) {
         for (let j = i + 1; j < teams.length; j++) {
           fixtures.push({ category, team1Id: teams[i].id, team2Id: teams[j].id });

@@ -32,6 +32,9 @@ import {
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
+// Supabase berada di ap-southeast-1 (Singapore) — jalankan function di region yang sama
+// supaya latensi query database rendah (sebelumnya default bisa lintas benua).
+export const preferredRegion = "sin1";
 
 type P<T> = { params: Promise<T> };
 
@@ -2505,7 +2508,8 @@ async function dispatch(request: Request, path: string[], method: string): Promi
     } else if (c === "players") {
       if (!d && method === "POST") return internalApi.internalPlayerCreate(request, one);
       if (d === "import" && method === "POST") return internalApi.internalPlayersImport(request, one);
-      if (d && d !== "import") {
+      if (d === "auto-assign" && method === "POST") return internalApi.internalPlayersAutoAssign(request, one);
+      if (d && d !== "import" && d !== "auto-assign") {
         if (method === "PUT") return internalApi.internalPlayerUpdate(request, playerCtx);
         if (method === "DELETE") return internalApi.internalPlayerDelete(request, playerCtx);
       }

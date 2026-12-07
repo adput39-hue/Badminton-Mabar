@@ -129,6 +129,7 @@ export interface ApiTeamPlayer {
 
 export interface ApiInternalTournament {
   id: string; pbId: string; name: string; eventDate: string;
+  classQuotas: string; pairCategories: string; quotaMale: number; quotaFemale: number;
   targetScore: number; courtCount: number; roundCount: number;
   winPoints: number; lossPoints: number; status: string;
   createdAt: string; updatedAt: string;
@@ -141,7 +142,7 @@ export interface ApiInternalTeam {
 }
 
 export interface ApiInternalPlayer {
-  id: string; tournamentId: string; teamId: string;
+  id: string; tournamentId: string; teamId: string | null;
   name: string; class: string; gender: string;
   note: string | null; createdAt: string;
 }

@@ -127,8 +127,8 @@ export function computePlayerStats(
   const rows: PlayerStatRow[] = players.map((player) => ({
     playerId: player.id,
     name: player.name,
-    teamId: player.teamId,
-    team: teamName.get(player.teamId) || "-",
+    teamId: player.teamId || "",
+    team: player.teamId ? teamName.get(player.teamId) || "-" : "Belum diatur",
     class: player.class,
     gender: player.gender,
     played: 0,
@@ -188,7 +188,7 @@ export const GENDER_QUOTA: Record<string, number> = { L: 5, P: 5 };
 
 export function teamProgress(players: ApiInternalPlayer[], teamId: string) {
   const list = players.filter((p) => p.teamId === teamId);
-  const byClass: Record<string, number> = { D: 0, E: 0, F: 0, G: 0 };
+  const byClass: Record<string, number> = {};
   const byGender: Record<string, number> = { L: 0, P: 0 };
   list.forEach((p) => {
     byClass[p.class] = (byClass[p.class] || 0) + 1;

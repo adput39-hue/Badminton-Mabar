@@ -2,11 +2,21 @@
 
 import type { ApiInternalTournament } from "@/lib/api-types";
 
-const PAIRS = ["D–E", "D–F", "E–F", "G–G", "F–G"];
+function parseClassQuotas(json: string | undefined | null): Record<string, number> {
+  try {
+    const o = JSON.parse(json || "");
+    if (o && typeof o === "object" && !Array.isArray(o)) return o as Record<string, number>;
+  } catch {}
+  return { D: 2, E: 2, F: 3, G: 3 };
+}
 
 export function RulesTab({ tournament }: { tournament: ApiInternalTournament }) {
+  const classQuotas = parseClassQuotas(tournament.classQuotas);
+  const classList = Object.keys(classQuotas).sort();
+  const quotaText = classList.map((c) => `${c}=${classQuotas[c]}`).join(", ");
+  const pairList = (tournament.pairCategories || "D-E,D-F,E-F,G-G,F-G").split(",").map((s) => s.trim()).filter(Boolean);
   const rules = [
-    ["Peserta", "Master pemain khusus Turn Int, terpisah dari Anggota. Tiap pemain memiliki tim, class D/E/F/G, gender, dan catatan."],
+    ["Peserta", `Master pemain khusus Turn Int, terpisah dari Anggota. Tiap pemain memiliki tim, class (${classList.join("/")}), gender, dan catatan.`],
     ["Tim", `Jumlah tim dapat ditambah/diedit di menu Setup. Saat ini ${tournament.status} dengan target ${tournament.targetScore} poin.`],
     ["Format", "Ganda mix 2 vs 2: 1 cowok + 1 cewek per pasangan. Pasangan boleh berubah tiap pertandingan."],
     ["Skor", `1 set rally point, first to ${tournament.targetScore}, tanpa deuce. Pemenang harus tepat ${tournament.targetScore} dan lawan di bawahnya.`],
@@ -14,8 +24,8 @@ export function RulesTab({ tournament }: { tournament: ApiInternalTournament }) 
     ["Tie-break tim", "Poin liga → total skor badminton → selisih skor."],
     ["Statistik individu", "Poin rally pasangan dicatat penuh untuk kedua pemain. Hanya pertandingan SELESAI yang dihitung."],
     ["MVP", "70% win rate + 30% indeks total poin rally (dibanding rally tertinggi pemain)."],
-    ["Kuota class", "Per tim: D=2, E=2, F=3, G=3. Gender: 5 cowok + 5 cewek. Kuota hanya ditampilkan sebagai progress, tidak memblokir input."],
-    ["Pasangan class", `Daftar rujukan: ${PAIRS.join(", ")}. Sesuai keputusan, aturan ini tidak divalidasi saat input.`],
+    ["Kuota class", `Per tim: ${quotaText}. Gender: ${tournament.quotaMale} cowok + ${tournament.quotaFemale} cewek. Kuota hanya ditampilkan sebagai progress, tidak memblokir input. Daftar class dan jumlahnya dapat diubah di Setup & Tim.`],
+    ["Pasangan class", `Kategori yang dipakai: ${pairList.join(", ")}. Daftar ini dapat diubah di Setup & Tim.`],
   ];
 
   return (

@@ -7,7 +7,16 @@ import type { ApiInternalMatch, ApiInternalPlayer, ApiInternalTeam } from "@/lib
 import type { TurnIntTabProps } from "./types";
 import { Plus, Save, Trash2, Grid3X3, AlertCircle, CheckCircle, Sparkles } from "lucide-react";
 
-const CATEGORIES = ["D-E", "D-F", "E-F", "G-G", "F-G"];
+const DEFAULT_CATEGORIES = ["D-E", "D-F", "E-F", "G-G", "F-G"];
+
+function parsePairCategories(v: string | undefined | null): string[] {
+  const out: string[] = [];
+  for (const part of String(v ?? "").split(",")) {
+    const c = part.trim().toUpperCase().replace(/\s+/g, "");
+    if (/^[A-Z]-[A-Z]$/.test(c) && !out.includes(c)) out.push(c);
+  }
+  return out.length ? out : [...DEFAULT_CATEGORIES];
+}
 
 function categoryClasses(category: string): [string, string] | null {
   const parts = category.split("-");
@@ -21,7 +30,7 @@ function statusClass(status: string) {
 }
 
 function MatchRow({
-  match, tournamentId, teams, players, targetScore, reload, playedCounts, sameRoundPlayerIds, number,
+  match, tournamentId, teams, players, targetScore, reload, playedCounts, sameRoundPlayerIds, number, categories,
 }: {
   match: ApiInternalMatch;
   tournamentId: string;
@@ -32,6 +41,7 @@ function MatchRow({
   playedCounts: Record<string, number>;
   sameRoundPlayerIds: ReadonlySet<string>;
   number: number;
+  categories: string[];
 }) {
   const { toast } = useToast();
   const [form, setForm] = useState({
@@ -156,7 +166,7 @@ function MatchRow({
         <label className="text-xs text-gray-500">Kategori 1
           <select className={selectClass} value={form.category1} onChange={(e) => changeCategory(1, e.target.value)}>
             <option value="">Bebas</option>
-            {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+            {categories.map((c) => <option key={c} value={c}>{c}</option>)}
           </select>
         </label>
         <label className="text-xs text-gray-500">Tim 2
@@ -167,7 +177,7 @@ function MatchRow({
         <label className="text-xs text-gray-500">Kategori 2
           <select className={selectClass} value={form.category2} onChange={(e) => changeCategory(2, e.target.value)}>
             <option value="">Bebas</option>
-            {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+            {categories.map((c) => <option key={c} value={c}>{c}</option>)}
           </select>
         </label>
 
@@ -234,6 +244,7 @@ export function MatchesTab({ detail, reload }: TurnIntTabProps) {
     [...matches].sort((a, b) => a.round - b.round || a.court - b.court).forEach((m, i) => map.set(m.id, i + 1));
     return map;
   }, [matches]);
+  const categories = useMemo(() => parsePairCategories(tournament.pairCategories), [tournament.pairCategories]);
   const playedCounts = useMemo(() => {
     const counts: Record<string, number> = {};
     matches.forEach((m) => [m.p1aId, m.p1bId, m.p2aId, m.p2bId].forEach((id) => {
@@ -362,6 +373,7 @@ export function MatchesTab({ detail, reload }: TurnIntTabProps) {
               playedCounts={playedCounts}
               sameRoundPlayerIds={sameRoundPlayerIds}
               number={matchNumbers.get(match.id) || 0}
+              categories={categories}
             />
           );
         })}

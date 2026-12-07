@@ -7,12 +7,31 @@ import { Plus, Pencil, Trash2, Save, RefreshCw, Grid3X3, Check } from "lucide-re
 import type { TurnIntTabProps } from "./types";
 import { todayDateOnly } from "@/lib/utils";
 
+function parseClassQuotas(json: string | undefined | null): Record<string, number> {
+  try {
+    const o = JSON.parse(json || "");
+    if (o && typeof o === "object" && !Array.isArray(o)) {
+      const out: Record<string, number> = {};
+      for (const [k, v] of Object.entries(o as Record<string, unknown>)) {
+        const key = String(k).trim().toUpperCase();
+        if (/^[A-Z]$/.test(key)) out[key] = Math.max(0, Math.trunc(Number(v)) || 0);
+      }
+      if (Object.keys(out).length) return out;
+    }
+  } catch {}
+  return { D: 2, E: 2, F: 3, G: 3 };
+}
+
 export function SetupTab({ detail, reload, onDeleted }: TurnIntTabProps & { onDeleted: () => void }) {
   const { toast } = useToast();
   const { tournament, teams } = detail;
   const [settings, setSettings] = useState({
     name: tournament.name,
     eventDate: tournament.eventDate || todayDateOnly(),
+    classQuotas: parseClassQuotas(tournament.classQuotas),
+    pairCategories: tournament.pairCategories || "D-E,D-F,E-F,G-G,F-G",
+    quotaMale: tournament.quotaMale ?? 5,
+    quotaFemale: tournament.quotaFemale ?? 5,
     targetScore: tournament.targetScore,
     courtCount: tournament.courtCount,
     roundCount: tournament.roundCount,
@@ -20,6 +39,9 @@ export function SetupTab({ detail, reload, onDeleted }: TurnIntTabProps & { onDe
     lossPoints: tournament.lossPoints,
     status: tournament.status,
   });
+  const [classListText, setClassListText] = useState(() =>
+    Object.keys(parseClassQuotas(tournament.classQuotas)).sort().join(",")
+  );
   const [teamName, setTeamName] = useState("");
   const [editTeamId, setEditTeamId] = useState<string | null>(null);
   const [editName, setEditName] = useState("");
@@ -29,6 +51,10 @@ export function SetupTab({ detail, reload, onDeleted }: TurnIntTabProps & { onDe
     setSettings({
       name: tournament.name,
       eventDate: tournament.eventDate || todayDateOnly(),
+      classQuotas: parseClassQuotas(tournament.classQuotas),
+      pairCategories: tournament.pairCategories || "D-E,D-F,E-F,G-G,F-G",
+      quotaMale: tournament.quotaMale ?? 5,
+      quotaFemale: tournament.quotaFemale ?? 5,
       targetScore: tournament.targetScore,
       courtCount: tournament.courtCount,
       roundCount: tournament.roundCount,
@@ -36,7 +62,20 @@ export function SetupTab({ detail, reload, onDeleted }: TurnIntTabProps & { onDe
       lossPoints: tournament.lossPoints,
       status: tournament.status,
     });
+    setClassListText(Object.keys(parseClassQuotas(tournament.classQuotas)).sort().join(","));
   }, [tournament]);
+
+  function changeClassList(text: string) {
+    setClassListText(text);
+    const letters = [...new Set(
+      text.toUpperCase().split(/[\s,]+/).map((s) => s.trim()).filter((s) => /^[A-Z]$/.test(s))
+    )];
+    setSettings((prev) => {
+      const quotas: Record<string, number> = {};
+      for (const l of letters) quotas[l] = prev.classQuotas[l] ?? 1;
+      return { ...prev, classQuotas: quotas };
+    });
+  }
 
   async function saveSettings() {
     setSaving(true);
@@ -151,6 +190,53 @@ export function SetupTab({ detail, reload, onDeleted }: TurnIntTabProps & { onDe
               className="w-full rounded-lg border border-gray-300 px-3 py-2"
               value={settings.eventDate}
               onChange={(e) => setSettings({ ...settings, eventDate: e.target.value })}
+            />
+          </label>
+          <label className="sm:col-span-2 text-sm">
+            <span className="mb-1 block font-medium">Class yang dipakai (pisah koma, contoh: C,D,E,F)</span>
+            <input
+              className="w-full rounded-lg border border-gray-300 px-3 py-2 uppercase"
+              value={classListText}
+              onChange={(e) => changeClassList(e.target.value)}
+              placeholder="D,E,F,G"
+            />
+          </label>
+          {Object.keys(settings.classQuotas).sort().map((c) => (
+            <label key={c} className="text-sm">
+              <span className="mb-1 block font-medium">Class {c} / tim</span>
+              <input
+                type="number" min={0}
+                className="w-full rounded-lg border border-gray-300 px-3 py-2"
+                value={settings.classQuotas[c]}
+                onChange={(e) => setSettings({ ...settings, classQuotas: { ...settings.classQuotas, [c]: Math.max(0, Number(e.target.value) || 0) } })}
+              />
+            </label>
+          ))}
+          <label className="sm:col-span-2 text-sm">
+            <span className="mb-1 block font-medium">Kategori pasangan (pisah koma, contoh: D-E,D-F,E-F,G-G,F-G)</span>
+            <input
+              className="w-full rounded-lg border border-gray-300 px-3 py-2 uppercase"
+              value={settings.pairCategories}
+              onChange={(e) => setSettings({ ...settings, pairCategories: e.target.value })}
+              placeholder="D-E,D-F,E-F,G-G,F-G"
+            />
+          </label>
+          <label className="text-sm">
+            <span className="mb-1 block font-medium">Kuota cowok / tim</span>
+            <input
+              type="number" min={0}
+              className="w-full rounded-lg border border-gray-300 px-3 py-2"
+              value={settings.quotaMale}
+              onChange={(e) => setSettings({ ...settings, quotaMale: Math.max(0, Number(e.target.value) || 0) })}
+            />
+          </label>
+          <label className="text-sm">
+            <span className="mb-1 block font-medium">Kuota cewek / tim</span>
+            <input
+              type="number" min={0}
+              className="w-full rounded-lg border border-gray-300 px-3 py-2"
+              value={settings.quotaFemale}
+              onChange={(e) => setSettings({ ...settings, quotaFemale: Math.max(0, Number(e.target.value) || 0) })}
             />
           </label>
           <label className="text-sm">

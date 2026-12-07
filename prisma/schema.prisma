@@ -402,6 +402,10 @@ model InternalTournament {
   pbId        String   @map("pb_id")
   name        String
   eventDate   String   @default("") @map("event_date")
+  classQuotas String   @default("{}") @map("class_quotas")
+  pairCategories String @default("") @map("pair_categories")
+  quotaMale   Int      @default(5) @map("quota_male")
+  quotaFemale Int      @default(5) @map("quota_female")
   targetScore Int      @default(30) @map("target_score")
   courtCount  Int      @default(4) @map("court_count")
   roundCount  Int      @default(9) @map("round_count")
@@ -439,7 +443,7 @@ model InternalTeam {
 model InternalPlayer {
   id           String   @id @default(uuid())
   tournamentId String   @map("tournament_id")
-  teamId       String   @map("team_id")
+  teamId       String?  @map("team_id")
   name         String
   class        String   @default("D")
   gender       String   @default("L")
@@ -447,7 +451,7 @@ model InternalPlayer {
   createdAt    DateTime @default(now()) @map("created_at")
 
   tournament    InternalTournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
-  team          InternalTeam       @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  team          InternalTeam?      @relation(fields: [teamId], references: [id], onDelete: Cascade)
   side1AMatches InternalMatch[]    @relation("internal_p1a")
   side1BMatches InternalMatch[]    @relation("internal_p1b")
   side2AMatches InternalMatch[]    @relation("internal_p2a")
