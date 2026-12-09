@@ -107,6 +107,24 @@ export function PlayersTab({ detail, reload, patchDetail }: TurnIntTabProps) {
     }
   }
 
+  async function deleteAllPlayers() {
+    if (busyText || !players.length) return;
+    if (!window.confirm(`Hapus semua ${players.length} pemain agar bisa import data lagi?\n\nPemain yang dipakai di pertandingan SELESAI tetap dipertahankan. Pertandingan yang melibatkan pemain yang dihapus akan dikembalikan ke BELUM LENGKAP.`)) return;
+    setBusyText("Menghapus semua pemain...");
+    try {
+      const res = await apiFetch<{ deleted: number; kept: number; matchesUpdated: number }>(
+        `/api/internal/${tournament.id}/players/delete-all`,
+        { method: "POST", body: JSON.stringify({ confirm: true }) }
+      );
+      toast("success", `${res.deleted} pemain dihapus${res.kept ? `, ${res.kept} dipertahankan karena pertandingan selesai` : ""}`);
+      await reload();
+    } catch (e) {
+      toast("error", "Gagal menghapus pemain: " + (e as Error).message);
+    } finally {
+      setBusyText(null);
+    }
+  }
+
   async function downloadTemplate() {
     try {
       const XLSX = await import("xlsx");
@@ -221,6 +239,9 @@ export function PlayersTab({ detail, reload, patchDetail }: TurnIntTabProps) {
             </button>
             <button onClick={reassignAll} disabled={assigning} className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-primary)] px-3 py-2 text-sm font-semibold text-[var(--color-primary)] hover:bg-[var(--color-primary-light)] disabled:opacity-50" title="Kosongkan semua tim lalu bagikan ulang sesuai kuota terbaru">
               <RotateCcw className="h-4 w-4" /> {assigning ? "Mengatur..." : "Atur Ulang Tim"}
+            </button>
+            <button onClick={deleteAllPlayers} disabled={Boolean(busyText) || !players.length} className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 px-3 py-2 text-sm font-semibold text-red-600 hover:bg-red-50 disabled:opacity-50" title="Hapus semua pemain untuk mengimpor ulang data">
+              <Trash2 className="h-4 w-4" /> Hapus Semua Pemain
             </button>
             <input ref={fileRef} type="file" accept=".xlsx,.xls" className="hidden" onChange={handleImport} />
           </div>

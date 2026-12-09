@@ -2546,6 +2546,7 @@ async function dispatch(request: Request, path: string[], method: string): Promi
     } else if (c === "players") {
       if (!d && method === "POST") return internalApi.internalPlayerCreate(request, one);
       if (d === "import" && method === "POST") return internalApi.internalPlayersImport(request, one);
+      if (d === "delete-all" && method === "POST") return internalApi.internalPlayersDeleteAll(request, one);
       if (d === "auto-assign" && method === "POST") return internalApi.internalPlayersAutoAssign(request, one);
       if (d && d !== "import" && d !== "auto-assign") {
         if (method === "PUT") return internalApi.internalPlayerUpdate(request, playerCtx);

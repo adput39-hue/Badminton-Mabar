@@ -633,6 +633,56 @@ export async function internalPlayersImport(request: Request, { params }: Ctx<{ 
 }
 
 /**
+ * Hapus semua pemain dalam satu turnamen (untuk bisa import ulang data).
+ * Pemain yang dipakai di pertandingan SELESAI dipertahankan agar hasil tidak invalid.
+ * Slot pertandingan lain yang mengacu ke pemain dihapus akan dikosongkan dan
+ * statusnya dihitung ulang.
+ */
+export async function internalPlayersDeleteAll(request: Request, { params }: Ctx<{ id: string }>) {
+  try {
+    const { id } = await params;
+    const body = (await request.json().catch(() => ({}))) as Body;
+    if (!(await ownedTournament(request, id, body))) return err("Turnamen tidak ditemukan", 404);
+    if (body.confirm !== true) return err("Konfirmasi diperlukan untuk menghapus semua pemain", 400);
+
+    const [players, finished] = await Promise.all([
+      prisma.internalPlayer.findMany({ where: { tournamentId: id }, select: { id: true } }),
+      prisma.internalMatch.findMany({
+        where: { tournamentId: id, status: "SELESAI" },
+        select: { p1aId: true, p1bId: true, p2aId: true, p2bId: true },
+      }),
+    ]);
+    const locked = new Set<string>();
+    finished.forEach((m) => [m.p1aId, m.p1bId, m.p2aId, m.p2bId].forEach((pid) => { if (pid) locked.add(pid); }));
+    const ids = players.map((p) => p.id).filter((pid) => !locked.has(pid));
+    if (body.dryRun === true) {
+      return NextResponse.json({ total: players.length, matched: ids.length, kept: locked.size, deleted: 0, dryRun: true });
+    }
+
+    const affected = await prisma.internalMatch.findMany({
+      where: {
+        tournamentId: id,
+        OR: [{ p1aId: { in: ids } }, { p1bId: { in: ids } }, { p2aId: { in: ids } }, { p2bId: { in: ids } }],
+      },
+    });
+    const deleted = await prisma.internalPlayer.deleteMany({ where: { id: { in: ids }, tournamentId: id } });
+    const tournament = await prisma.internalTournament.findUnique({ where: { id }, select: { targetScore: true } });
+    const writes = (tournament ? affected : []).map((m) => {
+      const result = evaluateMatch(m, tournament!.targetScore);
+      return prisma.internalMatch.update({
+        where: { id: m.id },
+        data: { status: result.status, winnerTeam: result.winnerTeam },
+      });
+    });
+    if (writes.length) await prisma.$transaction(writes);
+
+    return NextResponse.json({ total: players.length, deleted: deleted.count, kept: locked.size, matchesUpdated: writes.length });
+  } catch (error) {
+    return err(String(error), 500);
+  }
+}
+
+/**
  * Bagikan pemain yang belum punya tim ke tim-tim secara otomatis.
  * Prioritas: tim yang masih butuh class pemain ini, lalu yang masih butuh
  * gender pemain ini, lalu tim dengan pemain paling sedikit. Seri = acak.
