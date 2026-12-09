@@ -111,9 +111,9 @@ export function PlayersTab({ detail, reload, patchDetail }: TurnIntTabProps) {
     try {
       const XLSX = await import("xlsx");
       const ws = XLSX.utils.aoa_to_sheet([
-        ["Nama", "Tim", "Kelas", "Jenis Kelamin", "Catatan"],
-        ["Budi Santoso", teams[0]?.name || "Team A", "D", "L", ""],
-        ["Siti Aminah", teams[0]?.name || "Team A", "E", "P", ""],
+        ["Nama", "Kelas", "Jenis Kelamin", "Catatan"],
+        ["Budi Santoso", "D", "L", ""],
+        ["Siti Aminah", "E", "P", ""],
       ]);
       const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, ws, "Master Pemain");
@@ -135,16 +135,16 @@ export function PlayersTab({ detail, reload, patchDetail }: TurnIntTabProps) {
       const clean = rows.map((row) => {
         const r: Record<string, unknown> = {};
         Object.keys(row).forEach((k) => { r[k.trim().toLowerCase().replace(/\s+/g, "")] = row[k]; });
+        // Tim sengaja tidak diambil dari Excel — dibagi sistem lewat "Atur Tim Otomatis".
         return {
           name: String(r["nama"] ?? r["name"] ?? "").trim(),
-          team: String(r["tim"] ?? r["team"] ?? "").trim(),
           class: String(r["kelas"] ?? r["class"] ?? "").trim(),
           gender: String(r["jeniskelamin"] ?? r["gender"] ?? r["jk"] ?? "").trim(),
           note: String(r["catatan"] ?? r["note"] ?? "").trim(),
         };
       }).filter((row) => row.name);
       if (!clean.length) {
-        toast("error", "Tidak ada baris valid. Gunakan header: Nama, Tim, Kelas, Jenis Kelamin");
+        toast("error", "Tidak ada baris valid. Gunakan header: Nama, Kelas, Jenis Kelamin");
         return;
       }
       const res = await apiFetch<{ imported: number; skipped: number; errors: string[] }>(
@@ -152,7 +152,7 @@ export function PlayersTab({ detail, reload, patchDetail }: TurnIntTabProps) {
         { method: "POST", body: JSON.stringify({ players: clean }) }
       );
       if (res.errors?.length) toast("error", `${res.imported} diimpor. ${res.errors.slice(0, 3).join(" | ")}`);
-      else toast("success", `${res.imported} pemain berhasil diimpor`);
+      else toast("success", `${res.imported} pemain diimpor. Gunakan “Atur Tim Otomatis” untuk membagi tim`);
       await reload();
     } catch (err) {
       toast("error", "Gagal import: " + (err as Error).message);

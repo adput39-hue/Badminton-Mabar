@@ -594,8 +594,8 @@ export async function internalPlayersImport(request: Request, { params }: Ctx<{ 
     const raw = Array.isArray(body.players) ? body.players : [];
     if (!raw.length) return err("Tidak ada data untuk diimpor");
 
-    const teams = await prisma.internalTeam.findMany({ where: { tournamentId: id } });
-    const teamByName = new Map(teams.map((t) => [t.name.trim().toLowerCase(), t.id]));
+    // Import selalu menghasilkan pemain "Belum diatur". Tim dibagi oleh sistem
+    // lewat endpoint auto-assign, bukan diambil dari kolom Excel.
     const existing = await prisma.internalPlayer.findMany({ where: { tournamentId: id }, select: { name: true } });
     const seen = new Set(existing.map((p) => p.name.trim().toLowerCase()));
     const errors: string[] = [];
@@ -614,19 +614,9 @@ export async function internalPlayersImport(request: Request, { params }: Ctx<{ 
         return;
       }
       seen.add(key);
-      const teamRaw = str(r.team || r.teamId);
-      let teamId: string | null = null;
-      if (teamRaw) {
-        teamId = teamByName.get(teamRaw.toLowerCase()) || teams.find((t) => t.id === teamRaw)?.id || null;
-        if (!teamId) {
-          errors.push(`Baris ${i + 2}: tim "${teamRaw}" tidak ditemukan, dilewati`);
-          seen.delete(key);
-          return;
-        }
-      }
       toCreate.push({
         tournamentId: id,
-        teamId,
+        teamId: null,
         name,
         class: normalizeClass(r.class),
         gender: normalizeGender(r.gender),
