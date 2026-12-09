@@ -6,7 +6,7 @@ import { useToast } from "@/components/toast";
 import { LoadingOverlay } from "@/components/turn-int/loading-overlay";
 import { teamProgress } from "@/lib/internal-stats";
 import type { ApiInternalPlayer } from "@/lib/api-types";
-import { Plus, Pencil, Trash2, Upload, Download, Search, Mars, Venus, Sparkles } from "lucide-react";
+import { Plus, Pencil, Trash2, Upload, Download, Search, Mars, Venus, Sparkles, RotateCcw } from "lucide-react";
 import type { TurnIntTabProps } from "./types";
 
 function parseClassQuotas(json: string | undefined | null): Record<string, number> {
@@ -165,7 +165,7 @@ export function PlayersTab({ detail, reload, patchDetail }: TurnIntTabProps) {
   async function autoAssign() {
     const unassigned = players.filter((p) => !p.teamId).length;
     if (!unassigned) {
-      toast("error", "Tidak ada pemain yang belum diatur timnya.");
+      toast("error", "Tidak ada pemain yang belum diatur timnya. Gunakan “Atur Ulang Tim”.");
       return;
     }
     if (!window.confirm(`Bagikan ${unassigned} pemain yang belum punya tim ke ${teams.length} tim secara otomatis berdasarkan kuota class & gender di Setup?\n\nPemain yang sudah punya tim tidak diubah.`)) return;
@@ -178,6 +178,23 @@ export function PlayersTab({ detail, reload, patchDetail }: TurnIntTabProps) {
       await reload();
     } catch (err) {
       toast("error", "Gagal mengatur tim otomatis: " + (err as Error).message);
+    } finally {
+      setAssigning(false);
+    }
+  }
+
+  async function reassignAll() {
+    if (!players.length || !teams.length) return;
+    if (!window.confirm(`Bagikan ulang semua ${players.length} pemain ke ${teams.length} tim berdasarkan kuota class & gender terbaru?\n\nPenempatan tim yang sudah ada akan diganti. Pemain yang dipakai di pertandingan SELESAI tidak diubah.`)) return;
+    setAssigning(true);
+    try {
+      const res = await apiFetch<{ assigned: number; kept?: number }>(`/api/internal/${tournament.id}/players/auto-assign`, {
+        method: "POST", body: JSON.stringify({ reset: true }),
+      });
+      toast("success", `${res.assigned} pemain dibagikan ulang${res.kept ? `, ${res.kept} pemain pertandingan selesai tetap dipertahankan` : ""}`);
+      await reload();
+    } catch (err) {
+      toast("error", "Gagal mengatur ulang tim: " + (err as Error).message);
     } finally {
       setAssigning(false);
     }
@@ -201,6 +218,9 @@ export function PlayersTab({ detail, reload, patchDetail }: TurnIntTabProps) {
             </button>
             <button onClick={autoAssign} disabled={assigning} className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-2 text-sm font-semibold text-white hover:bg-[var(--color-primary-hover)] disabled:opacity-50">
               <Sparkles className="h-4 w-4" /> {assigning ? "Mengatur..." : "Atur Tim Otomatis"}
+            </button>
+            <button onClick={reassignAll} disabled={assigning} className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-primary)] px-3 py-2 text-sm font-semibold text-[var(--color-primary)] hover:bg-[var(--color-primary-light)] disabled:opacity-50" title="Kosongkan semua tim lalu bagikan ulang sesuai kuota terbaru">
+              <RotateCcw className="h-4 w-4" /> {assigning ? "Mengatur..." : "Atur Ulang Tim"}
             </button>
             <input ref={fileRef} type="file" accept=".xlsx,.xls" className="hidden" onChange={handleImport} />
           </div>

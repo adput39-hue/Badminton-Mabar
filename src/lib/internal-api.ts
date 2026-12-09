@@ -641,19 +641,35 @@ export async function internalPlayersImport(request: Request, { params }: Ctx<{ 
 export async function internalPlayersAutoAssign(request: Request, { params }: Ctx<{ id: string }>) {
   try {
     const { id } = await params;
+    const body = (await request.json().catch(() => ({}))) as Body;
+    const reset = body.reset === true;
     const tournament = await ownedTournament(request, id);
     if (!tournament) return err("Turnamen tidak ditemukan", 404);
 
-    const [teams, players] = await Promise.all([
+    const [teams, players, finished] = await Promise.all([
       prisma.internalTeam.findMany({ where: { tournamentId: id }, orderBy: { createdAt: "asc" } }),
       prisma.internalPlayer.findMany({ where: { tournamentId: id }, orderBy: { createdAt: "asc" } }),
+      reset
+        ? prisma.internalMatch.findMany({
+            where: { tournamentId: id, status: "SELESAI" },
+            select: { p1aId: true, p1bId: true, p2aId: true, p2bId: true },
+          })
+        : Promise.resolve([]),
     ]);
     if (!teams.length) return err("Belum ada tim untuk membagikan pemain");
+
+    // Mode reset: semua pemain dianggap belum punya tim, kecuali yang sudah
+    // dipakai di pertandingan SELESAI — itu dipertahankan agar hasil tidak invalid.
+    const lockedIds = new Set<string>();
+    if (reset) {
+      finished.forEach((m) => [m.p1aId, m.p1bId, m.p2aId, m.p2bId].forEach((pid) => { if (pid) lockedIds.add(pid); }));
+    }
+    const plan = reset ? players.map((p) => (lockedIds.has(p.id) ? p : { ...p, teamId: null })) : players;
 
     const quotas = parseClassQuotas(tournament.classQuotas);
     const counts = new Map<string, { total: number; byClass: Map<string, number>; byGender: Map<string, number> }>();
     for (const t of teams) counts.set(t.id, { total: 0, byClass: new Map(), byGender: new Map() });
-    for (const p of players) {
+    for (const p of plan) {
       if (!p.teamId) continue;
       const c = counts.get(p.teamId);
       if (!c) continue;
@@ -662,7 +678,7 @@ export async function internalPlayersAutoAssign(request: Request, { params }: Ct
       c.byGender.set(p.gender, (c.byGender.get(p.gender) || 0) + 1);
     }
 
-    const unassigned = shuffle(players.filter((p) => !p.teamId));
+    const unassigned = shuffle(plan.filter((p) => !p.teamId));
     // Hitung pembagian di memori dulu, lalu tulis sekaligus per tim.
     // Update satu per satu membuat transaksi melewati batas 5 detik saat
     // pemainnya banyak (live: 40 pemain) dan memicu error 500.
@@ -691,7 +707,11 @@ export async function internalPlayersAutoAssign(request: Request, { params }: Ct
     );
     if (writes.length) await prisma.$transaction(writes);
 
-    return NextResponse.json({ assigned: unassigned.length, totalUnassigned: unassigned.length });
+    return NextResponse.json({
+      assigned: unassigned.length,
+      totalUnassigned: unassigned.length,
+      kept: reset ? lockedIds.size : 0,
+    });
   } catch (error) {
     return err(String(error), 500);
   }
