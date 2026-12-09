@@ -633,6 +633,35 @@ export async function internalPlayersImport(request: Request, { params }: Ctx<{ 
 }
 
 /**
+ * Reset turnamen: hapus semua pertandingan dan semua pemain sekaligus.
+ * Tim dan pengaturan (class quota, kategori, target skor, dll.) tetap dipertahankan
+ * supaya setelah import pemain tinggal mengatur tim & generate jadwal.
+ */
+export async function internalReset(request: Request, { params }: Ctx<{ id: string }>) {
+  try {
+    const { id } = await params;
+    const body = (await request.json().catch(() => ({}))) as Body;
+    if (!(await ownedTournament(request, id, body))) return err("Turnamen tidak ditemukan", 404);
+    if (body.confirm !== true) return err("Konfirmasi diperlukan untuk reset turnamen", 400);
+
+    const [matchCount, playerCount] = await Promise.all([
+      prisma.internalMatch.count({ where: { tournamentId: id } }),
+      prisma.internalPlayer.count({ where: { tournamentId: id } }),
+    ]);
+    if (body.dryRun === true) {
+      return NextResponse.json({ matches: matchCount, players: playerCount, dryRun: true });
+    }
+    await prisma.$transaction([
+      prisma.internalMatch.deleteMany({ where: { tournamentId: id } }),
+      prisma.internalPlayer.deleteMany({ where: { tournamentId: id } }),
+    ]);
+    return NextResponse.json({ deletedMatches: matchCount, deletedPlayers: playerCount });
+  } catch (error) {
+    return err(String(error), 500);
+  }
+}
+
+/**
  * Hapus semua pemain dalam satu turnamen (untuk bisa import ulang data).
  * Pemain yang dipakai di pertandingan SELESAI dipertahankan agar hasil tidak invalid.
  * Slot pertandingan lain yang mengacu ke pemain dihapus akan dikosongkan dan

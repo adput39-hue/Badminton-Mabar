@@ -33,6 +33,8 @@ async function dispatch(request: Request, path: string[], method: string): Promi
     if (method === "GET") return internalApi.internalDetail(request, one);
     if (method === "PUT") return internalApi.internalUpdate(request, one);
     if (method === "DELETE") return internalApi.internalDelete(request, one);
+  } else if (c === "reset") {
+    if (method === "POST") return internalApi.internalReset(request, one);
   } else if (c === "generate") {
     if (method === "POST") return internalApi.internalGenerate(request, one);
   } else if (c === "recalculate") {

@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api-store";
 import { useToast } from "@/components/toast";
-import { Plus, Pencil, Trash2, Save, RefreshCw, Grid3X3, Check } from "lucide-react";
+import { Plus, Pencil, Trash2, Save, RefreshCw, Grid3X3, Check, RotateCcw } from "lucide-react";
 import type { TurnIntTabProps } from "./types";
 import { todayDateOnly } from "@/lib/utils";
 import { LoadingOverlay } from "@/components/turn-int/loading-overlay";
@@ -182,6 +182,27 @@ export function SetupTab({ detail, reload, patchDetail, onDeleted }: TurnIntTabP
     }
   }
 
+  async function resetEvent() {
+    if (busyText) return;
+    const ok = window.confirm(
+      `Reset turnamen "${tournament.name}"?\n\n• Semua pertandingan dihapus permanen (klasemen & MVP ikut kosong)\n• Semua pemain dihapus\n• Tim dan pengaturan (class, kategori, target skor) tetap dipertahankan\n\nSetelah reset: import pemain → Atur Ulang Tim → Generate jadwal acak → Isi Pemain Otomatis.`
+    );
+    if (!ok) return;
+    setBusyText("Mengreset turnamen...");
+    try {
+      const res = await apiFetch<{ deletedMatches: number; deletedPlayers: number }>(
+        `/api/internal/${tournament.id}/reset`,
+        { method: "POST", body: JSON.stringify({ confirm: true }) }
+      );
+      toast("success", `Reset selesai: ${res.deletedMatches} pertandingan dan ${res.deletedPlayers} pemain dihapus`);
+      await reload();
+    } catch (e) {
+      toast("error", "Gagal mereset turnamen: " + (e as Error).message);
+    } finally {
+      setBusyText(null);
+    }
+  }
+
   async function deleteEvent() {
     if (busyText) return;
     if (!window.confirm(`Hapus seluruh turnamen "${tournament.name}" beserta datanya?`)) return;
@@ -350,6 +371,14 @@ export function SetupTab({ detail, reload, patchDetail, onDeleted }: TurnIntTabP
             className="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium hover:bg-gray-50 disabled:opacity-50"
           >
             <RefreshCw className="h-4 w-4" /> Hitung ulang status
+          </button>
+          <button
+            onClick={resetEvent}
+            disabled={busyText !== null}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-4 py-2 text-sm font-semibold text-amber-700 hover:bg-amber-100 disabled:opacity-50"
+            title="Hapus semua pertandingan dan pemain, tim & pengaturan tetap dipertahankan"
+          >
+            <RotateCcw className="h-4 w-4" /> Reset Turnamen
           </button>
           <button
             onClick={deleteEvent}
