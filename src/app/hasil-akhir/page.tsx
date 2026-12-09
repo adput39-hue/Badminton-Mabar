@@ -2,11 +2,8 @@
 
 import { useState, useMemo, useEffect, useRef } from "react";
 import { useControlData } from "@/lib/api-store";
-import { listenAllLiveScores, isFirebaseConfigured } from "@/lib/firebase";
 import type { ApiMatch } from "@/lib/api-types";
 import { Printer, Swords, Trophy, User, Download, Loader2 } from "lucide-react";
-import { toPng } from "html-to-image";
-import { jsPDF } from "jspdf";
 import ShuttlecockIcon from "@/components/shuttlecock-icon";
 import { getNotesText, getGameTarget, getGameWinner } from "@/lib/utils";
 
@@ -37,7 +34,6 @@ export default function HasilAkhirPage() {
   const { schedules, members, loaded } = useControlData(0);
   const [matches, setMatches] = useState<ApiMatch[]>([]);
   const matchesLoadedRef = useRef(false);
-  const liveScoresRef = useRef<Record<string, Record<string, unknown>>>({});
   const [pbName, setPbName] = useState("");
   const [pbLogo, setPbLogo] = useState("");
 
@@ -57,58 +53,19 @@ export default function HasilAkhirPage() {
     function fetchMatches() {
       fetch("/api/matches", { headers: { "x-pb-id": pbId } })
         .then((r) => r.json())
-        .then((data) => {
-          const fb = liveScoresRef.current;
-          const merged = data.map((m: ApiMatch) => {
-            const live = fb[m.id];
-            if (!live) return m;
-            return {
-              ...m,
-              courtNumber: (live.courtNumber as number) ?? m.courtNumber,
-              scoreTeam1: (live.scoreTeam1 as number) ?? m.scoreTeam1,
-              scoreTeam2: (live.scoreTeam2 as number) ?? m.scoreTeam2,
-              scoreTeam1Game2: (live.scoreTeam1Game2 as number) ?? m.scoreTeam1Game2,
-              scoreTeam2Game2: (live.scoreTeam2Game2 as number) ?? m.scoreTeam2Game2,
-              scoreTeam1Game3: (live.scoreTeam1Game3 as number) ?? m.scoreTeam1Game3,
-              scoreTeam2Game3: (live.scoreTeam2Game3 as number) ?? m.scoreTeam2Game3,
-              status: (live.status as string) || m.status,
-              winnerTeam: (live.winnerTeam as number) ?? m.winnerTeam,
-              team1Player1Id: (live.team1Player1Id as string) ?? m.team1Player1Id,
-              team1Player2Id: (live.team1Player2Id as string) ?? m.team1Player2Id,
-              team2Player1Id: (live.team2Player1Id as string) ?? m.team2Player1Id,
-              team2Player2Id: (live.team2Player2Id as string) ?? m.team2Player2Id,
-            };
-          });
-          setMatches(merged);
+        .then((data: ApiMatch[]) => {
+          setMatches(data);
           matchesLoadedRef.current = true;
         })
         .catch(() => { matchesLoadedRef.current = true; });
     }
     fetchMatches();
-    if (isFirebaseConfigured()) {
-      const unsub = listenAllLiveScores((scores) => {
-        liveScoresRef.current = scores;
-        setMatches((prev) => prev.map((m) => {
-          const live = scores[m.id];
-          if (!live) return m;
-          return {
-            ...m,
-            courtNumber: (live.courtNumber as number) ?? m.courtNumber,
-            scoreTeam1: (live.scoreTeam1 as number) ?? m.scoreTeam1,
-            scoreTeam2: (live.scoreTeam2 as number) ?? m.scoreTeam2,
-            scoreTeam1Game2: (live.scoreTeam1Game2 as number) ?? m.scoreTeam1Game2,
-            scoreTeam2Game2: (live.scoreTeam2Game2 as number) ?? m.scoreTeam2Game2,
-            scoreTeam1Game3: (live.scoreTeam1Game3 as number) ?? m.scoreTeam1Game3,
-            scoreTeam2Game3: (live.scoreTeam2Game3 as number) ?? m.scoreTeam2Game3,
-            status: (live.status as string) || m.status,
-            winnerTeam: (live.winnerTeam as number) ?? m.winnerTeam,
-          };
-        }));
-      });
-      return () => { if (unsub) unsub(); };
-    }
-    const poll = setInterval(fetchMatches, 60000);
-    return () => clearInterval(poll);
+    // Tidak ada realtime: cukup muat ulang saat tab kembali terlihat.
+    const onVis = () => {
+      if (document.visibilityState === "visible") fetchMatches();
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => { document.removeEventListener("visibilitychange", onVis); };
   }, [pbId]);
 
   useEffect(() => {
@@ -166,6 +123,7 @@ export default function HasilAkhirPage() {
     try {
       const node = captureRef.current;
       if (!node) throw new Error("node not found");
+      const { toPng } = await import("html-to-image");
       return await toPng(node, { pixelRatio: 2, cacheBust: true, backgroundColor: "#ffffff" });
     } finally {
       setCapturing(false);
@@ -192,6 +150,7 @@ export default function HasilAkhirPage() {
     try {
       const dataUrl = await capturePng();
       const img = await loadImage(dataUrl);
+      const { jsPDF } = await import("jspdf");
       const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
       const pageW = 210;
       const pageH = 297;

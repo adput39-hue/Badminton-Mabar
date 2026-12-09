@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useMemo } from "react";
-import { useApi } from "@/lib/api-store";
+import { useControlData } from "@/lib/api-store";
 import type { ApiMatch, ApiSchedule, ApiMember } from "@/lib/api-types";
 import { LoadingSpinner } from "@/components/loading-spinner";
 import { ChevronDown, ChevronUp, Filter, Target } from "lucide-react";
@@ -27,9 +27,13 @@ function getName(id: string, members: ApiMember[]) {
 }
 
 export default function LaporanCockPage() {
-  const { items: matches, loaded: matchesLoaded } = useApi<ApiMatch>("matches");
-  const { items: schedules, loaded: schedulesLoaded } = useApi<ApiSchedule>("schedules");
-  const { items: members, loaded: membersLoaded } = useApi<ApiMember>("members");
+  const controlData = useControlData(0);
+  const matches = controlData.matches;
+  const schedules = controlData.schedules;
+  const members = controlData.members;
+  const matchesLoaded = controlData.loaded;
+  const schedulesLoaded = controlData.loaded;
+  const membersLoaded = controlData.loaded;
 
   const [expandSchedule, setExpandSchedule] = useState<string | null>(null);
   const [monthFilter, setMonthFilter] = useState("all");

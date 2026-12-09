@@ -17,7 +17,7 @@ export interface ApiSchedule {
 }
 
 export interface ApiAttendance {
-  id: string; scheduleId: string; memberId: string;
+  id: string; scheduleId: string; memberId: string | null; internalPlayerId: string | null;
   status: "undangan" | "hadir" | "tidak_jadi";
   confirmedAt: string | null; createdAt: string;
 }
@@ -145,6 +145,7 @@ export interface ApiInternalPlayer {
   id: string; tournamentId: string; teamId: string | null;
   name: string; class: string; gender: string;
   note: string | null; createdAt: string;
+  tournamentName?: string; tournamentEventDate?: string;
 }
 
 export interface ApiInternalMatch {

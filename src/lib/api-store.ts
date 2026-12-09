@@ -52,22 +52,66 @@ async function cachedGet<T>(url: string, force = false): Promise<T> {
   return promise;
 }
 
-export async function apiFetch<T>(url: string, options?: RequestInit): Promise<T> {
-  const pbId = getClientPbId();
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
-  if (pbId) headers["x-pb-id"] = pbId;
+/* Overlay loading global: request yang berlangsung >400ms menampilkan spinner di tengah. */
+type ApiLoadingListener = (visible: boolean) => void;
+const apiLoadingListeners = new Set<ApiLoadingListener>();
+let apiPendingCount = 0;
+let apiLoadingVisible = false;
+let apiLoadingTimer: ReturnType<typeof setTimeout> | null = null;
 
-  let res: Response;
+function emitApiLoading(visible: boolean) {
+  if (apiLoadingVisible === visible) return;
+  apiLoadingVisible = visible;
+  apiLoadingListeners.forEach((l) => l(visible));
+}
+
+function beginApiRequest() {
+  apiPendingCount++;
+  if (apiPendingCount === 1) {
+    apiLoadingTimer = setTimeout(() => {
+      if (apiPendingCount > 0) emitApiLoading(true);
+    }, 400);
+  }
+}
+
+function endApiRequest() {
+  apiPendingCount = Math.max(0, apiPendingCount - 1);
+  if (apiPendingCount === 0) {
+    if (apiLoadingTimer) {
+      clearTimeout(apiLoadingTimer);
+      apiLoadingTimer = null;
+    }
+    emitApiLoading(false);
+  }
+}
+
+export function subscribeApiLoading(listener: ApiLoadingListener): () => void {
+  apiLoadingListeners.add(listener);
+  listener(apiLoadingVisible);
+  return () => { apiLoadingListeners.delete(listener); };
+}
+
+export async function apiFetch<T>(url: string, options?: RequestInit): Promise<T> {
+  beginApiRequest();
   try {
-    res = await fetch(url, { headers, ...options });
-  } catch (e) {
-    throw new Error("Network error");
+    const pbId = getClientPbId();
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (pbId) headers["x-pb-id"] = pbId;
+
+    let res: Response;
+    try {
+      res = await fetch(url, { headers, ...options });
+    } catch (e) {
+      throw new Error("Network error");
+    }
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      throw new Error(`API error: ${res.status} ${options?.method || "GET"} ${url}${text ? ` - ${text}` : ""}`);
+    }
+    return await res.json();
+  } finally {
+    endApiRequest();
   }
-  if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    throw new Error(`API error: ${res.status} ${options?.method || "GET"} ${url}${text ? ` - ${text}` : ""}`);
-  }
-  return res.json();
 }
 
 export function useApi<T extends { id: string }>(resource: string, query = "", refreshMs = 0) {

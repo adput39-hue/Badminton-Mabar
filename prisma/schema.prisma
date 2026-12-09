@@ -195,17 +195,21 @@ model Schedule {
 }
 
 model Attendance {
-  id          String    @id @default(uuid())
-  scheduleId  String    @map("schedule_id")
-  memberId    String    @map("member_id")
-  status      String
-  confirmedAt DateTime? @map("confirmed_at")
-  createdAt   DateTime  @default(now()) @map("created_at")
-  schedule    Schedule  @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
-  member      Member    @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  id               String          @id @default(uuid())
+  scheduleId       String          @map("schedule_id")
+  memberId         String?         @map("member_id")
+  internalPlayerId String?         @map("internal_player_id")
+  status           String
+  confirmedAt      DateTime?       @map("confirmed_at")
+  createdAt        DateTime        @default(now()) @map("created_at")
+  schedule         Schedule         @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
+  member           Member?          @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  internalPlayer   InternalPlayer?  @relation(fields: [internalPlayerId], references: [id], onDelete: SetNull)
 
   @@unique([scheduleId, memberId])
+  @@unique([scheduleId, internalPlayerId])
   @@index([scheduleId])
+  @@index([internalPlayerId])
   @@map("attendances")
 }
 
@@ -456,6 +460,7 @@ model InternalPlayer {
   side1BMatches InternalMatch[]    @relation("internal_p1b")
   side2AMatches InternalMatch[]    @relation("internal_p2a")
   side2BMatches InternalMatch[]    @relation("internal_p2b")
+  attendances   Attendance[]
 
   @@index([tournamentId])
   @@index([teamId])

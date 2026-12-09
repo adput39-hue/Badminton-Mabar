@@ -2,7 +2,6 @@
 
 import { useState, useMemo, useEffect, useRef } from "react";
 import { useControlData } from "@/lib/api-store";
-import { listenAllLiveScores, isFirebaseConfigured } from "@/lib/firebase";
 import { useWakeLock } from "@/lib/use-wake-lock";
 import type { ApiMatch, ApiSchedule, ApiMember } from "@/lib/api-types";
 import { LoadingSpinner } from "@/components/loading-spinner";
@@ -23,87 +22,26 @@ export default function ScoreboardPage() {
   const { schedules, members, loaded } = useControlData(0);
   const [matches, setMatches] = useState<ApiMatch[]>([]);
   const matchesLoadedRef = useRef(false);
-  const liveScoresRef = useRef<Record<string, Record<string, unknown>>>({});
   const fetchMatchesRef = useRef<() => void>(() => {});
   useEffect(() => {
     const pbId = JSON.parse(localStorage.getItem("user") || "{}").pbId || "";
     function fetchMatches() {
       fetch("/api/matches", { headers: { "x-pb-id": pbId } })
         .then((r) => r.json())
-        .then((data) => {
-          const fb = liveScoresRef.current;
-          const merged = data.map((m: ApiMatch) => {
-            const live = fb[m.id];
-            if (!live) return m;
-            const liveStatus = (live.status as string) || m.status;
-            if (liveStatus === "completed") return { ...m, status: "completed" };
-            return {
-              ...m,
-              courtNumber: (live.courtNumber as number) ?? m.courtNumber,
-              scoreTeam1: (live.scoreTeam1 as number) ?? m.scoreTeam1,
-              scoreTeam2: (live.scoreTeam2 as number) ?? m.scoreTeam2,
-              scoreTeam1Game2: (live.scoreTeam1Game2 as number) ?? m.scoreTeam1Game2,
-              scoreTeam2Game2: (live.scoreTeam2Game2 as number) ?? m.scoreTeam2Game2,
-              scoreTeam1Game3: (live.scoreTeam1Game3 as number) ?? m.scoreTeam1Game3,
-              scoreTeam2Game3: (live.scoreTeam2Game3 as number) ?? m.scoreTeam2Game3,
-              status: liveStatus,
-              winnerTeam: (live.winnerTeam as number) ?? m.winnerTeam,
-              team1Player1Id: (live.team1Player1Id as string) ?? m.team1Player1Id,
-              team1Player2Id: (live.team1Player2Id as string) ?? m.team1Player2Id,
-              team2Player1Id: (live.team2Player1Id as string) ?? m.team2Player1Id,
-              team2Player2Id: (live.team2Player2Id as string) ?? m.team2Player2Id,
-              lastScorer: (live.lastScorer as number) ?? (m as unknown as Record<string, unknown>).lastScorer ?? null,
-            };
-          });
-          setMatches(merged);
+        .then((data: ApiMatch[]) => {
+          setMatches(data);
           matchesLoadedRef.current = true;
         })
         .catch(() => { matchesLoadedRef.current = true; });
     }
     fetchMatchesRef.current = fetchMatches;
     fetchMatches();
-    if (isFirebaseConfigured()) {
-      const seen = new Set<string>();
-      const unsub = listenAllLiveScores((scores) => {
-        liveScoresRef.current = scores;
-        setMatches((prev) => {
-          const seenIds = new Set(prev.map((m) => m.id));
-          const newIds = Object.keys(scores).filter((id) => !seenIds.has(id) && !seen.has(id));
-          if (newIds.length > 0) {
-            newIds.forEach((id) => seen.add(id));
-            fetch(`/api/matches?ids=${newIds.join(",")}`, { headers: { "x-pb-id": pbId } })
-              .then((r) => { if (r.ok) return r.json(); throw new Error(); })
-              .then((newMatches) => { setMatches((p) => [...p, ...newMatches]); })
-              .catch(() => {});
-          }
-          const merged = prev.map((m) => {
-            const live = scores[m.id];
-            if (!live) return m;
-            return {
-              ...m,
-              courtNumber: (live.courtNumber as number) ?? m.courtNumber,
-              scoreTeam1: (live.scoreTeam1 as number) ?? m.scoreTeam1,
-              scoreTeam2: (live.scoreTeam2 as number) ?? m.scoreTeam2,
-              scoreTeam1Game2: (live.scoreTeam1Game2 as number) ?? m.scoreTeam1Game2,
-              scoreTeam2Game2: (live.scoreTeam2Game2 as number) ?? m.scoreTeam2Game2,
-              scoreTeam1Game3: (live.scoreTeam1Game3 as number) ?? m.scoreTeam1Game3,
-              scoreTeam2Game3: (live.scoreTeam2Game3 as number) ?? m.scoreTeam2Game3,
-              status: (live.status as string) || m.status,
-              winnerTeam: (live.winnerTeam as number) ?? m.winnerTeam,
-              team1Player1Id: (live.team1Player1Id as string) ?? m.team1Player1Id,
-              team1Player2Id: (live.team1Player2Id as string) ?? m.team1Player2Id,
-              team2Player1Id: (live.team2Player1Id as string) ?? m.team2Player1Id,
-              team2Player2Id: (live.team2Player2Id as string) ?? m.team2Player2Id,
-            };
-          });
-          return merged;
-        });
-      });
-      return () => { if (unsub) unsub(); };
-    }
-    const es = new EventSource(`/api/matches/stream${pbId ? `?pbId=${pbId}` : ""}`);
-    es.onmessage = fetchMatches;
-    return () => { es.close(); };
+    // Tidak ada realtime: cukup muat ulang saat tab kembali terlihat.
+    const onVis = () => {
+      if (document.visibilityState === "visible") fetchMatches();
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => { document.removeEventListener("visibilitychange", onVis); };
   }, []);
 
   const [selSparingId, setSelSparingId] = useState<string | null>(null);
@@ -181,23 +119,12 @@ export default function ScoreboardPage() {
   const courtMatches = useMemo(() => {
     if (selCourt === null) return [];
     const courtMs = sparingMatches.filter((m) => m.courtNumber === selCourt && m.status !== "completed");
-    const liveAt = (live: Record<string, unknown> | undefined): number => {
-      if (!live?.updatedAt) return 0;
-      const u = live.updatedAt as { toMillis?: () => number } | { seconds?: number; nanoseconds?: number } | number | string;
-      if (typeof u === "object" && u && typeof (u as { toMillis?: () => number }).toMillis === "function") return (u as { toMillis: () => number }).toMillis();
-      if (typeof u === "object" && u && typeof (u as { seconds?: number }).seconds === "number") return (u as { seconds: number }).seconds * 1000;
-      const n = typeof u === "number" ? u : new Date(String(u)).getTime();
-      return isNaN(n) ? 0 : n;
-    };
-    const active = courtMs.find((m) => liveScoresRef.current[m.id]?.isActive === true);
-    if (active) return [active];
-    const withLive = courtMs
-      .filter((m) => {
-        const live = liveScoresRef.current[m.id];
-        return live && (live.scoreTeam1 != null || live.scoreTeam2 != null);
-      })
-      .sort((a, b) => liveAt(liveScoresRef.current[b.id]) - liveAt(liveScoresRef.current[a.id]));
-    return withLive.length > 0 ? [withLive[0]] : [];
+    // Tidak ada realtime: pilih pertandingan yang sudah mulai (ada skor di DB)
+    // dan paling baru diperbarui.
+    const started = courtMs
+      .filter((m) => m.scoreTeam1 != null || m.scoreTeam2 != null)
+      .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+    return started.length > 0 ? [started[0]] : [];
   }, [sparingMatches, selCourt]);
 
   const currentMatch = courtMatches[0] || null;
@@ -443,7 +370,7 @@ export default function ScoreboardPage() {
         <div className="relative mx-auto max-w-6xl px-4 py-4 sm:px-6 sm:py-6">
           <div className="grid gap-3 sm:grid-cols-2 sm:gap-4">
             {courtList.map((court, i) => {
-              const hasLive = sparingMatches.some((m) => m.courtNumber === i + 1 && m.status !== "completed" && ((liveScoresRef.current[m.id]?.scoreTeam1 != null) || (liveScoresRef.current[m.id]?.scoreTeam2 != null)));
+              const hasLive = sparingMatches.some((m) => m.courtNumber === i + 1 && m.status !== "completed" && (m.scoreTeam1 != null || m.scoreTeam2 != null));
               const enteredAt = courtEntryTimestamps[i + 1] || 0;
               const hasDone = enteredAt > 0 && sparingMatches.some((m) => m.courtNumber === i + 1 && m.status === "completed" && new Date(m.updatedAt).getTime() >= enteredAt);
               const color = courtColors[i % courtColors.length];
@@ -545,17 +472,12 @@ export default function ScoreboardPage() {
               (() => {
                 const color = courtColors[(selCourt - 1) % courtColors.length];
                 const serveTeam = currentMatch ? (() => {
-                  const raw = liveScoresRef.current[currentMatch.id]?.lastScorer as number | undefined;
-                  if (raw != null) return raw;
                   const s1 = currentMatch.scoreTeam1 || 0;
                   const s2 = currentMatch.scoreTeam2 || 0;
                   if (s1 > s2) return 1;
                   if (s2 > s1) return 2;
                   return null;
                 })() : null;
-                const isSwappedLive = !!currentMatch && !!liveScoresRef.current[currentMatch.id]?.isSwapped;
-                const displayMatch = currentMatch && isSwappedLive ? { ...currentMatch, team1Player1Id: currentMatch?.team2Player1Id, team1Player2Id: currentMatch?.team2Player2Id, team2Player1Id: currentMatch?.team1Player1Id, team2Player2Id: currentMatch?.team1Player2Id, scoreTeam1: currentMatch.scoreTeam2, scoreTeam2: currentMatch.scoreTeam1, scoreTeam1Game2: currentMatch.scoreTeam2Game2, scoreTeam2Game2: currentMatch.scoreTeam1Game2, scoreTeam1Game3: currentMatch.scoreTeam2Game3, scoreTeam2Game3: currentMatch.scoreTeam1Game3 } as typeof currentMatch : currentMatch;
-                const displayServeTeam = isSwappedLive ? (serveTeam === 1 ? 2 : serveTeam === 2 ? 1 : null) : serveTeam;
                 const isMultiGame = currentGameMode.startsWith("2-");
                 const hasG3 = isMultiGame && ((currentMatch.scoreTeam1Game3 || 0) > 0 || (currentMatch.scoreTeam2Game3 || 0) > 0);
                 const cols = isMultiGame ? (hasG3 ? 4 : 3) : 2;
@@ -579,22 +501,22 @@ export default function ScoreboardPage() {
                         <div className="flex items-center gap-1 sm:gap-1.5 md:gap-2">
                           <ShuttlecockIcon size={48} className="shrink-0 text-green-500 sm:size-14 md:size-16 lg:size-20 xl:size-24" />
                           <div className="min-w-0 flex-1">
-                            <p className="truncate font-bold text-gray-900 text-4xl sm:text-5xl md:text-6xl lg:text-7xl xl:text-8xl">{getName(displayMatch!.team1Player1Id)}</p>
-                            <p className="truncate font-bold text-gray-900 text-4xl sm:text-5xl md:text-6xl lg:text-7xl xl:text-8xl">{getName(displayMatch!.team1Player2Id)}</p>
+                            <p className="truncate font-bold text-gray-900 text-4xl sm:text-5xl md:text-6xl lg:text-7xl xl:text-8xl">{getName(currentMatch!.team1Player1Id)}</p>
+                            <p className="truncate font-bold text-gray-900 text-4xl sm:text-5xl md:text-6xl lg:text-7xl xl:text-8xl">{getName(currentMatch!.team1Player2Id)}</p>
                           </div>
-                          {displayServeTeam == 1 && <span className="shrink-0 rounded-full bg-green-500 px-2 py-0.5 text-[8px] font-bold text-white sm:text-[9px] md:text-[10px] lg:text-[12px] xl:text-[14px]">SERVE</span>}
+                          {serveTeam == 1 && <span className="shrink-0 rounded-full bg-green-500 px-2 py-0.5 text-[8px] font-bold text-white sm:text-[9px] md:text-[10px] lg:text-[12px] xl:text-[14px]">SERVE</span>}
                         </div>
                         <div className="flex items-center justify-center">
-                          <span className={`${scoreBoxBase} ${scoreBoxG1} border-green-300 bg-green-50 text-green-700`}>{displayMatch!.scoreTeam1 || 0}</span>
+                          <span className={`${scoreBoxBase} ${scoreBoxG1} border-green-300 bg-green-50 text-green-700`}>{currentMatch!.scoreTeam1 || 0}</span>
                         </div>
                         {isMultiGame && (
                           <div className="flex items-center justify-center">
-                            <span className={`${scoreBoxBase} ${scoreBoxG2G3} border-green-200 bg-green-50/50 text-green-600`}>{displayMatch!.scoreTeam1Game2 || 0}</span>
+                            <span className={`${scoreBoxBase} ${scoreBoxG2G3} border-green-200 bg-green-50/50 text-green-600`}>{currentMatch!.scoreTeam1Game2 || 0}</span>
                           </div>
                         )}
                         {hasG3 && (
                           <div className="flex items-center justify-center">
-                            <span className={`${scoreBoxBase} ${scoreBoxG2G3} border-green-200 bg-green-50/50 text-green-600`}>{displayMatch!.scoreTeam1Game3 || 0}</span>
+                            <span className={`${scoreBoxBase} ${scoreBoxG2G3} border-green-200 bg-green-50/50 text-green-600`}>{currentMatch!.scoreTeam1Game3 || 0}</span>
                           </div>
                         )}
                         <hr className="border-gray-200" style={{ gridColumn: `1 / span ${cols}` }} />
@@ -602,22 +524,22 @@ export default function ScoreboardPage() {
                         <div className="flex items-center gap-1 sm:gap-1.5 md:gap-2">
                           <User size={48} className="shrink-0 text-blue-500 sm:size-14 md:size-16 lg:size-20 xl:size-24" />
                           <div className="min-w-0 flex-1">
-                            <p className="truncate font-bold text-gray-900 text-4xl sm:text-5xl md:text-6xl lg:text-7xl xl:text-8xl">{getName(displayMatch!.team2Player1Id)}</p>
-                            <p className="truncate font-bold text-gray-900 text-4xl sm:text-5xl md:text-6xl lg:text-7xl xl:text-8xl">{getName(displayMatch!.team2Player2Id)}</p>
+                            <p className="truncate font-bold text-gray-900 text-4xl sm:text-5xl md:text-6xl lg:text-7xl xl:text-8xl">{getName(currentMatch!.team2Player1Id)}</p>
+                            <p className="truncate font-bold text-gray-900 text-4xl sm:text-5xl md:text-6xl lg:text-7xl xl:text-8xl">{getName(currentMatch!.team2Player2Id)}</p>
                           </div>
-                          {displayServeTeam == 2 && <span className="shrink-0 rounded-full bg-blue-500 px-2 py-0.5 text-[8px] font-bold text-white sm:text-[9px] md:text-[10px] lg:text-[12px] xl:text-[14px]">SERVE</span>}
+                          {serveTeam == 2 && <span className="shrink-0 rounded-full bg-blue-500 px-2 py-0.5 text-[8px] font-bold text-white sm:text-[9px] md:text-[10px] lg:text-[12px] xl:text-[14px]">SERVE</span>}
                         </div>
                         <div className="flex items-center justify-center">
-                          <span className={`${scoreBoxBase} ${scoreBoxG1} border-blue-300 bg-blue-50 text-blue-700`}>{displayMatch!.scoreTeam2 || 0}</span>
+                          <span className={`${scoreBoxBase} ${scoreBoxG1} border-blue-300 bg-blue-50 text-blue-700`}>{currentMatch!.scoreTeam2 || 0}</span>
                         </div>
                         {isMultiGame && (
                           <div className="flex items-center justify-center">
-                            <span className={`${scoreBoxBase} ${scoreBoxG2G3} border-blue-200 bg-blue-50/50 text-blue-600`}>{displayMatch!.scoreTeam2Game2 || 0}</span>
+                            <span className={`${scoreBoxBase} ${scoreBoxG2G3} border-blue-200 bg-blue-50/50 text-blue-600`}>{currentMatch!.scoreTeam2Game2 || 0}</span>
                           </div>
                         )}
                         {hasG3 && (
                           <div className="flex items-center justify-center">
-                            <span className={`${scoreBoxBase} ${scoreBoxG2G3} border-blue-200 bg-blue-50/50 text-blue-600`}>{displayMatch!.scoreTeam2Game3 || 0}</span>
+                            <span className={`${scoreBoxBase} ${scoreBoxG2G3} border-blue-200 bg-blue-50/50 text-blue-600`}>{currentMatch!.scoreTeam2Game3 || 0}</span>
                           </div>
                         )}
                         <hr className="border-gray-200" style={{ gridColumn: `1 / span ${cols}` }} />

@@ -207,7 +207,9 @@ async function resolvePlayers(
 export async function internalList(request: Request) {
   const pbId = getPbId(request);
   const tournaments = await prisma.internalTournament.findMany({
-    where: pbId ? { pbId } : undefined,
+    // Penampungan pemain manual (status "pool") adalah urusan belakang layar,
+    // tidak ditampilkan di daftar Turn Int.
+    where: pbId ? { pbId, status: { not: "pool" } } : { status: { not: "pool" } },
     orderBy: { createdAt: "desc" },
     include: { _count: { select: { teams: true, players: true, matches: true } } },
   });
@@ -360,11 +362,13 @@ export async function internalPlayerCreate(request: Request, { params }: Ctx<{ i
     const name = str(body.name);
     const teamId = str(body.teamId);
     if (!name) return err("Nama wajib diisi");
-    const [tournament, team] = await Promise.all([
+    const [tournament, team, dup] = await Promise.all([
       ownedTournament(request, id, body),
       teamId ? prisma.internalTeam.findFirst({ where: { id: teamId, tournamentId: id } }) : Promise.resolve(null),
+      prisma.internalPlayer.findFirst({ where: { tournamentId: id, name: { equals: name, mode: "insensitive" } } }),
     ]);
     if (!tournament) return err("Turnamen tidak ditemukan", 404);
+    if (dup) return err(`Nama pemain "${name}" sudah ada di turnamen ini`, 409);
     if (teamId && !team) return err("Tim tidak ditemukan di turnamen ini");
 
     const player = await prisma.internalPlayer.create({
@@ -383,18 +387,145 @@ export async function internalPlayerCreate(request: Request, { params }: Ctx<{ i
   }
 }
 
+/**
+ * Semua pemain Turn Int dalam satu PB (lintas turnamen).
+ * Dipakai picker peserta Jadwal (tab Manual / Turn Int).
+ */
+export async function internalPlayersAll(request: Request) {
+  try {
+    const pbId = getPbId(request);
+    const players = await prisma.internalPlayer.findMany({
+      where: pbId ? { tournament: { pbId } } : undefined,
+      orderBy: { name: "asc" },
+      include: { tournament: { select: { name: true, eventDate: true } } },
+    });
+    return NextResponse.json(
+      players.map((p) => ({
+        id: p.id,
+        tournamentId: p.tournamentId,
+        teamId: p.teamId,
+        name: p.name,
+        class: p.class,
+        gender: p.gender,
+        note: p.note,
+        createdAt: p.createdAt,
+        tournamentName: p.tournament.name,
+        tournamentEventDate: p.tournament.eventDate,
+      }))
+    );
+  } catch (error) {
+    return err(String(error), 500);
+  }
+}
+
+/**
+ * Buat pemain manual dari picker Jadwal.
+ * Aturan: nama yang sudah ada di PB mana pun dipakai ulang (idempotent);
+ * pemain baru dititipkan ke turnamen terdekat (upcoming terdekat, kalau tidak
+ * ada yang terbaru) di PB yang sama dengan tim kosong.
+ */
+export async function internalPlayerCreateForPb(request: Request) {
+  try {
+    const body = (await request.json()) as Body;
+    const pbId = getPbId(request, body);
+    const name = str(body.name);
+    if (!name) return err("Nama wajib diisi");
+
+    const existing = await prisma.internalPlayer.findFirst({
+      where: { tournament: { pbId }, name: { equals: name, mode: "insensitive" } },
+      include: { tournament: { select: { name: true, eventDate: true } } },
+    });
+    if (existing) {
+      return NextResponse.json(
+        {
+          id: existing.id,
+          tournamentId: existing.tournamentId,
+          teamId: existing.teamId,
+          name: existing.name,
+          class: existing.class,
+          gender: existing.gender,
+          note: existing.note,
+          createdAt: existing.createdAt,
+          tournamentName: existing.tournament.name,
+          tournamentEventDate: existing.tournament.eventDate,
+          reused: true,
+        },
+        { status: 200 }
+      );
+    }
+
+    let tournaments = await prisma.internalTournament.findMany({ where: { pbId } });
+    if (!tournaments.length) {
+      // Belakang layar: buat penampungan pemain manual otomatis agar
+      // tambah peserta tidak pernah gagal hanya karena belum ada turnamen.
+      // Status "pool" membuatnya tidak tampil di daftar Turn Int.
+      const pool = await prisma.internalTournament.create({
+        data: { pbId, name: "Pemain Manual", eventDate: localDateStr(), status: "pool" },
+      });
+      tournaments = [pool];
+    }
+    // Turnamen asli selalu didahulukan; penampungan hanya dipakai bila belum ada turnamen asli.
+    const realTournaments = tournaments.filter((t) => t.status !== "pool");
+    const candidates = realTournaments.length ? realTournaments : tournaments;
+    const today = localDateStr();
+    const upcoming = candidates
+      .filter((t) => t.eventDate >= today)
+      .sort((a, b) => a.eventDate.localeCompare(b.eventDate) || b.createdAt.getTime() - a.createdAt.getTime());
+    const past = candidates
+      .filter((t) => t.eventDate < today)
+      .sort((a, b) => b.eventDate.localeCompare(a.eventDate) || b.createdAt.getTime() - a.createdAt.getTime());
+    const home = upcoming[0] || past[0] || candidates[0];
+
+    const player = await prisma.internalPlayer.create({
+      data: {
+        tournamentId: home.id,
+        teamId: null,
+        name,
+        class: normalizeClass(body.class),
+        gender: normalizeGender(body.gender),
+        note: str(body.note) || null,
+      },
+      include: { tournament: { select: { name: true, eventDate: true } } },
+    });
+    return NextResponse.json(
+      {
+        id: player.id,
+        tournamentId: player.tournamentId,
+        teamId: player.teamId,
+        name: player.name,
+        class: player.class,
+        gender: player.gender,
+        note: player.note,
+        createdAt: player.createdAt,
+        tournamentName: player.tournament.name,
+        tournamentEventDate: player.tournament.eventDate,
+        reused: false,
+      },
+      { status: 201 }
+    );
+  } catch (error) {
+    return err(String(error), 500);
+  }
+}
+
 export async function internalPlayerUpdate(request: Request, { params }: Ctx<{ id: string; playerId: string }>) {
   try {
     const { id, playerId } = await params;
     const body = (await request.json()) as Body;
-    const [tournament, team, found] = await Promise.all([
+    const [tournament, team, found, dup] = await Promise.all([
       ownedTournament(request, id, body),
       body.teamId !== undefined && str(body.teamId)
         ? prisma.internalTeam.findFirst({ where: { id: str(body.teamId), tournamentId: id } })
         : Promise.resolve(null),
       prisma.internalPlayer.findFirst({ where: { id: playerId, tournamentId: id } }),
+      body.name !== undefined && str(body.name)
+        ? prisma.internalPlayer.findFirst({
+            where: { tournamentId: id, id: { not: playerId }, name: { equals: str(body.name), mode: "insensitive" } },
+          })
+        : Promise.resolve(null),
     ]);
     if (!tournament) return err("Turnamen tidak ditemukan", 404);
+    if (dup) return err(`Nama pemain "${str(body.name)}" sudah ada di turnamen ini`, 409);
     const data: Prisma.InternalPlayerUpdateInput = {};
     if (body.name !== undefined) data.name = str(body.name);
     if (body.teamId !== undefined) {
@@ -410,6 +541,22 @@ export async function internalPlayerUpdate(request: Request, { params }: Ctx<{ i
     if (body.note !== undefined) data.note = str(body.note) || null;
     if (!found) return err("Pemain tidak ditemukan", 404);
     const player = await prisma.internalPlayer.update({ where: { id: playerId }, data });
+    // Bila class/tim berubah, match SELESAI yang memakai pemain ini bisa tidak valid lagi.
+    if (body.class !== undefined || body.teamId !== undefined) {
+      const affected = await prisma.internalMatch.findMany({
+        where: {
+          tournamentId: id,
+          status: "SELESAI",
+          OR: [{ p1aId: playerId }, { p1bId: playerId }, { p2aId: playerId }, { p2bId: playerId }],
+        },
+      });
+      for (const m of affected) {
+        const check = await resolvePlayers(id, m.team1Id, m.team2Id, [m.p1aId, m.p1bId, m.p2aId, m.p2bId], [m.category1, m.category2]);
+        if (!check.ok) {
+          await prisma.internalMatch.update({ where: { id: m.id }, data: { status: "CEK SKOR", winnerTeam: null } });
+        }
+      }
+    }
     return NextResponse.json(player);
   } catch (error) {
     return err(String(error), 500);
@@ -420,6 +567,18 @@ export async function internalPlayerDelete(request: Request, { params }: Ctx<{ i
   try {
     const { id, playerId } = await params;
     if (!(await ownedTournament(request, id))) return err("Turnamen tidak ditemukan", 404);
+    const finishedUsed = await prisma.internalMatch.count({
+      where: {
+        tournamentId: id,
+        status: "SELESAI",
+        OR: [{ p1aId: playerId }, { p1bId: playerId }, { p2aId: playerId }, { p2bId: playerId }],
+      },
+    });
+    if (finishedUsed) {
+      return err("Pemain dipakai di pertandingan yang sudah SELESAI dan tidak bisa dihapus. Ubah dulu pemainnya di Pertandingan, atau hapus pertandingannya.", 409);
+    }
+    const found = await prisma.internalPlayer.findFirst({ where: { id: playerId, tournamentId: id } });
+    if (!found) return err("Pemain tidak ditemukan", 404);
     await prisma.internalPlayer.delete({ where: { id: playerId } });
     return NextResponse.json({ ok: true });
   } catch (error) {

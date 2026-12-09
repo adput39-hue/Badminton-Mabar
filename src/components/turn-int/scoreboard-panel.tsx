@@ -6,6 +6,7 @@ import type { ApiInternalDetail, ApiInternalTournament } from "@/lib/api-types";
 import { computeStandings } from "@/lib/internal-stats";
 import { todayDateOnly } from "@/lib/utils";
 import { LoadingSpinner } from "@/components/loading-spinner";
+import { LoadingOverlay } from "@/components/turn-int/loading-overlay";
 import { RefreshCw, Trophy, CheckCircle, AlertCircle } from "lucide-react";
 
 function statusClass(status: string) {
@@ -92,7 +93,7 @@ export function TurnIntScoreboardPanel({ initialId }: { initialId: string }) {
 
   useEffect(() => {
     const onVis = () => {
-      if (document.visibilityState === "visible" && eventId) void fetchDetail(eventId, true);
+      if (document.visibilityState === "visible" && eventId) void fetchDetail(eventId);
     };
     document.addEventListener("visibilitychange", onVis);
     return () => document.removeEventListener("visibilitychange", onVis);
@@ -120,6 +121,7 @@ export function TurnIntScoreboardPanel({ initialId }: { initialId: string }) {
 
   return (
     <div className="min-h-screen bg-[var(--color-bg)]">
+      <LoadingOverlay show={refreshing} text="Memuat ulang data..." />
       <div className="relative overflow-hidden bg-gradient-to-br from-[var(--color-primary)] to-[var(--color-primary-hover)] pb-5 pt-4">
         <div className="relative mx-auto max-w-6xl px-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -133,8 +135,9 @@ export function TurnIntScoreboardPanel({ initialId }: { initialId: string }) {
             </div>
             <button
               onClick={() => eventId && void fetchDetail(eventId, true)}
+              disabled={refreshing}
               title="Refresh data"
-              className="flex shrink-0 items-center gap-1.5 rounded-full bg-white/15 px-3 py-1.5 text-xs font-semibold text-white shadow-sm backdrop-blur-sm transition-colors hover:bg-white/25"
+              className="flex shrink-0 items-center gap-1.5 rounded-full bg-white/15 px-3 py-1.5 text-xs font-semibold text-white shadow-sm backdrop-blur-sm transition-colors hover:bg-white/25 disabled:opacity-50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
               <span className="hidden sm:inline">Refresh</span>

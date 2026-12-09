@@ -15,3 +15,16 @@ export function getHtmRate(schedule: HtmSchedule, member: HtmMember | null | und
   if (isInsidentil(member)) return schedule.htmInsidentil ?? schedule.htm ?? 0;
   return schedule.htm ?? 0;
 }
+
+/**
+ * Tarif HTM berdasarkan sumber peserta absensi.
+ * Peserta dari pemain Turn Int (bukan anggota) selalu tarif insidentil.
+ */
+export function getHtmRateForAttendance(
+  schedule: HtmSchedule,
+  att: { memberId?: string | null; internalPlayerId?: string | null },
+  member: HtmMember | null | undefined
+): number {
+  if (att.internalPlayerId) return schedule.htmInsidentil ?? schedule.htm ?? 0;
+  return getHtmRate(schedule, member);
+}

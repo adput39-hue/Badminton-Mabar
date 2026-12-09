@@ -13,6 +13,8 @@ interface DashboardData {
   topPlayers: { id: string; name: string; count: number }[];
   recentPayments: { id: string; memberId: string | null; memberName: string; description: string; amount: number; tanggal: string }[];
   kasSaldo: number;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  members?: any[]; schedules?: any[]; matches?: any[]; attendances?: any[];
 }
 
 const dayNames = ["MIN", "SEN", "SEL", "RAB", "KAM", "JUM", "SAB"];
@@ -43,11 +45,17 @@ export default function DashboardPage() {
   useEffect(() => {
     if (!hasDashboardAccess) return;
     const headers = { "Content-Type": "application/json", "x-pb-id": getClientPbId() || "" };
-    fetch("/api/dashboard", { headers }).then((r) => r.json()).then(setData).catch(console.error);
-    fetch("/api/members", { headers }).then((r) => r.json()).then(setMembers).catch(console.error);
-    fetch("/api/matches", { headers }).then((r) => r.json()).then(setMatches).catch(console.error);
-    fetch("/api/schedules", { headers }).then((r) => r.json()).then(setSchedules).catch(console.error);
-    fetch("/api/attendances", { headers }).then((r) => r.json()).then(setAttendances).catch(console.error);
+    // satu request saja: /api/dashboard sudah mengembalikan statistik + data mentah
+    fetch("/api/dashboard", { headers })
+      .then((r) => r.json())
+      .then((d: DashboardData) => {
+        setData(d);
+        setMembers(d.members || []);
+        setMatches(d.matches || []);
+        setSchedules(d.schedules || []);
+        setAttendances(d.attendances || []);
+      })
+      .catch(console.error);
   }, [hasDashboardAccess]);
 
   const hadir = attendances.filter((a) => a.status === "hadir").length;

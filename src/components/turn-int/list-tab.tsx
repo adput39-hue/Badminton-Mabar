@@ -12,7 +12,7 @@ function statusClass(status: string) {
   return "bg-amber-100";
 }
 
-/** Daftar pertandingan ringkas per ronde, dengan jalan pintas ke Match Controller wasit. */
+/** Daftar pertandingan ringkas per ronde (monitoring hasil). */
 export function ListTab({ detail }: TurnIntTabProps) {
   const { tournament, teams, players, matches } = detail;
   const [pbId, setPbId] = useState("");
@@ -119,10 +119,7 @@ export function ListTab({ detail }: TurnIntTabProps) {
                   <span className="rounded bg-gray-100 px-2 py-0.5 text-xs text-gray-600">{roundDone}/{list.length} selesai</span>
                 </div>
                 <div className="divide-y divide-gray-100 rounded-xl border border-gray-100">
-                  {[...list].sort((a, b) => a.court - b.court).map((m) => {
-                    const showS1 = m.score1;
-                    const showS2 = m.score2;
-                    return (
+                  {[...list].sort((a, b) => a.court - b.court).map((m) => (
                     <div key={m.id} className="flex flex-wrap items-center gap-3 px-3 py-2.5 text-sm font-bold text-gray-800">
                       <span className="w-7 shrink-0 text-center">{matchNumber.get(m.id)}</span>
                       <span className="w-16 shrink-0 rounded bg-gray-100 px-2 py-1 text-center">
@@ -136,15 +133,14 @@ export function ListTab({ detail }: TurnIntTabProps) {
                         <div>vs {sideText(m.team2Id, m.p2aId, m.p2bId)}</div>
                       </div>
                       <span className="w-20 text-center">
-                        {showS1 !== null && showS2 !== null ? `${showS1} – ${showS2}` : "–"}
+                        {m.score1 !== null && m.score2 !== null ? `${m.score1} – ${m.score2}` : "–"}
                       </span>
                       <span className={`inline-flex items-center gap-1 rounded px-2 py-1 ${statusClass(m.status)}`}>
                         {m.status === "SELESAI" && <CheckCircle className="h-4 w-4" />}
                         {m.status}
                       </span>
                     </div>
-                    );
-                  })}
+                  ))}
                 </div>
               </div>
             );

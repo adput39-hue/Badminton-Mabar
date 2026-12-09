@@ -1,13 +1,18 @@
 "use client";
 
 import { useState, useMemo, useEffect } from "react";
-import { useApi } from "@/lib/api-store";
+import dynamic from "next/dynamic";
+import { useControlData } from "@/lib/api-store";
 import type { ApiMatch, ApiSchedule, ApiMember } from "@/lib/api-types";
 import { Filter, ChevronLeft, ChevronRight, Calendar, Swords, User, ImageIcon, Trophy } from "lucide-react";
 import { LoadingSpinner } from "@/components/loading-spinner";
 import ShuttlecockIcon from "@/components/shuttlecock-icon";
-import { MatchCardModal } from "@/components/match-card-modal";
 import { getNotesText, getGameTarget, getGameWinner } from "@/lib/utils";
+
+const MatchCardModal = dynamic(
+  () => import("@/components/match-card-modal").then((m) => m.MatchCardModal),
+  { ssr: false },
+);
 
 const courtColors = [
   { bg: "bg-green-500", light: "bg-green-50", border: "border-green-500" },
@@ -18,9 +23,13 @@ const courtColors = [
 ];
 
 export default function RiwayatPage() {
-  const { items: matches, loaded: matchesLoaded } = useApi<ApiMatch>("matches");
-  const { items: schedules, loaded: schedulesLoaded } = useApi<ApiSchedule>("schedules");
-  const { items: members, loaded: membersLoaded } = useApi<ApiMember>("members");
+  const controlData = useControlData(0);
+  const matches = controlData.matches;
+  const schedules = controlData.schedules;
+  const members = controlData.members;
+  const matchesLoaded = controlData.loaded;
+  const schedulesLoaded = controlData.loaded;
+  const membersLoaded = controlData.loaded;
   const [pbName, setPbName] = useState("");
 
   useEffect(() => {

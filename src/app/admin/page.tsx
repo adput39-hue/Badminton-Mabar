@@ -52,6 +52,7 @@ export default function AdminDashboard() {
       const dataUrl = await compressImage(file, 128);
       const res = await fetch("/api/app-config", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ favicon: dataUrl }) });
       if (!res.ok) { const d = await res.json(); setFaviconError(d.error || "Gagal simpan"); return; }
+      try { localStorage.removeItem("app_favicon_cache"); } catch {}
       setFavicon(dataUrl);
       setFaviconSaved(true);
       setTimeout(() => setFaviconSaved(false), 2000);
@@ -62,6 +63,7 @@ export default function AdminDashboard() {
     setFaviconError("");
     const res = await fetch("/api/app-config", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ favicon: null }) });
     if (!res.ok) { const d = await res.json(); setFaviconError(d.error || "Gagal hapus"); return; }
+    try { localStorage.removeItem("app_favicon_cache"); } catch {}
     setFavicon(null);
     setFaviconSaved(true);
     setTimeout(() => setFaviconSaved(false), 2000);

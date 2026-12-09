@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useMemo } from "react";
-import { useApi } from "@/lib/api-store";
+import { useControlData, useApi, apiFetch } from "@/lib/api-store";
 import type { ApiMatch as MatchItem, ApiSchedule as ScheduleItem, ApiMember as MemberItem, ApiAttendance as AttendanceItem, ApiMatchHistory as HistoryItem, ApiTeam as TeamItem } from "@/lib/api-types";
 import { Plus, X, Swords, Trophy, Medal, Clock, Radio, Timer, Star, Loader2 } from "lucide-react";
 import CourtIcon from "@/components/court-icon";
@@ -17,12 +17,21 @@ const courtColors = [
 ];
 
 export default function MatchesPage() {
-  const { items: matches, add: addMatch, update: updateMatch, remove: removeMatch, loaded: matchesLoaded } = useApi<MatchItem>("matches");
-  const { items: schedules, loaded: schedulesLoaded } = useApi<ScheduleItem>("schedules");
-  const { items: members, loaded: membersLoaded } = useApi<MemberItem>("members");
-  const { items: attendances, loaded: attendancesLoaded } = useApi<AttendanceItem>("attendances");
+  const controlData = useControlData(0);
+  const matches = controlData.matches;
+  const schedules = controlData.schedules;
+  const members = controlData.members;
+  const attendances = controlData.attendances;
+  const teams = controlData.teams;
+  const matchesLoaded = controlData.loaded;
+  const schedulesLoaded = controlData.loaded;
+  const membersLoaded = controlData.loaded;
+  const attendancesLoaded = controlData.loaded;
   const { items: history, add: addHistory, loaded: historyLoaded } = useApi<HistoryItem>("match-history");
-  const { items: teams } = useApi<TeamItem>("teams");
+  const pbId = typeof window !== "undefined" ? (JSON.parse(localStorage.getItem("user") || "{}").pbId || "") : "";
+  const addMatch = async (data: Record<string, unknown>) => apiFetch<MatchItem>(`/api/matches`, { method: "POST", body: JSON.stringify(data), headers: { "Content-Type": "application/json", "x-pb-id": pbId } });
+  const updateMatch = async (id: string, data: Record<string, unknown>) => apiFetch<MatchItem>(`/api/matches/${id}`, { method: "PUT", body: JSON.stringify(data), headers: { "Content-Type": "application/json", "x-pb-id": pbId } });
+  const removeMatch = async (id: string) => { await apiFetch(`/api/matches/${id}`, { method: "DELETE", headers: { "Content-Type": "application/json", "x-pb-id": pbId } }); };
   const [showForm, setShowForm] = useState(false);
 
   const stats = useMemo(() => {

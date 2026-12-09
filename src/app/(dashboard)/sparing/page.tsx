@@ -2,7 +2,7 @@
 
 import { useState, useMemo, useEffect, useRef } from "react";
 import Link from "next/link";
-import { useApi } from "@/lib/api-store";
+import { useControlData, apiFetch } from "@/lib/api-store";
 import type { ApiMatch, ApiSchedule, ApiMember, ApiAttendance } from "@/lib/api-types";
 import { Swords, Plus, X, Trash2, Pencil, ExternalLink, XCircle, Check } from "lucide-react";
 import { useToast } from "@/components/toast";
@@ -31,11 +31,53 @@ const classColors: Record<string, string> = {
   E: "bg-gradient-to-br from-blue-500 to-blue-600", F: "bg-gradient-to-br from-purple-500 to-purple-600",
 };
 
+const classOrder = ["A","B","C","D","E","F"];
+const byClass = (a: ApiMember, b: ApiMember) => (classOrder.indexOf(a.class || "Z") - classOrder.indexOf(b.class || "Z")) || a.name.localeCompare(b.name);
+
+const modeLabel: Record<string, string> = { "1-30": "1 Game 30 Poin", "1-42": "1 Game 42 Poin", "2-21": "2 Game 21 Poin", "2-15": "2 Game 15 Poin" };
+
 export default function SparingPage() {
-  const { items: schedules, add: addSchedule, update: updateSchedule, loaded: schedulesLoaded } = useApi<ApiSchedule>("schedules");
-  const { items: members, add: addMember, update: updateMember, remove: removeMember, loaded: membersLoaded } = useApi<ApiMember>("members");
-  const { items: matches, add: addMatch, update: updateMatch, remove: removeMatch, loaded: matchesLoaded, refresh: refreshMatches } = useApi<ApiMatch>("matches");
-  const { items: attendances, add: addAtt, remove: removeAtt, loaded: attendancesLoaded } = useApi<ApiAttendance>("attendances");
+  const controlData = useControlData(0);
+  const schedules = controlData.schedules;
+  const members = controlData.members;
+  const matches = controlData.matches;
+  const attendances = controlData.attendances;
+  const schedulesLoaded = controlData.loaded;
+  const membersLoaded = controlData.loaded;
+  const matchesLoaded = controlData.loaded;
+  const attendancesLoaded = controlData.loaded;
+  const refreshControl = controlData.refresh;
+
+  // mutation helpers (apiFetch-based, since useControlData only reads)
+  const apiBase = "/api";
+  const pbId = typeof window !== "undefined" ? (JSON.parse(localStorage.getItem("user") || "{}").pbId || "") : "";
+  const addSchedule = async (data: Record<string, unknown>) => {
+    const res = await apiFetch<ApiSchedule>(`${apiBase}/schedules`, { method: "POST", body: JSON.stringify(data), headers: { "Content-Type": "application/json", "x-pb-id": pbId } });
+    return res;
+  };
+  const updateSchedule = async (id: string, data: Record<string, unknown>) => {
+    const res = await apiFetch<ApiSchedule>(`${apiBase}/schedules/${id}`, { method: "PUT", body: JSON.stringify(data), headers: { "Content-Type": "application/json", "x-pb-id": pbId } });
+    return res;
+  };
+  const addMember = async (data: Record<string, unknown>) => {
+    const res = await apiFetch<ApiMember>(`${apiBase}/members`, { method: "POST", body: JSON.stringify(data), headers: { "Content-Type": "application/json", "x-pb-id": pbId } });
+    return res;
+  };
+  const updateMember = async (id: string, data: Record<string, unknown>) => {
+    const res = await apiFetch<ApiMember>(`${apiBase}/members/${id}`, { method: "PUT", body: JSON.stringify(data), headers: { "Content-Type": "application/json", "x-pb-id": pbId } });
+    return res;
+  };
+  const removeMember = async (id: string) => {
+    await apiFetch(`${apiBase}/members/${id}`, { method: "DELETE", headers: { "Content-Type": "application/json", "x-pb-id": pbId } });
+  };
+  const updateMatch = async (id: string, data: Record<string, unknown>) => {
+    const res = await apiFetch<ApiMatch>(`${apiBase}/matches/${id}`, { method: "PUT", body: JSON.stringify(data), headers: { "Content-Type": "application/json", "x-pb-id": pbId } });
+    return res;
+  };
+  const removeMatch = async (id: string) => {
+    await apiFetch(`${apiBase}/matches/${id}`, { method: "DELETE", headers: { "Content-Type": "application/json", "x-pb-id": pbId } });
+  };
+  const refreshMatches = async () => { await refreshControl(); };
 
   const [pbName, setPbName] = useState("");
 
@@ -73,6 +115,12 @@ export default function SparingPage() {
   const [pendingOpponents, setPendingOpponents] = useState<{ name: string; class: string }[]>([]);
   const [showAddOur, setShowAddOur] = useState(false);
   const [showAddOpp, setShowAddOpp] = useState(false);
+  // Pemain Kita: search + tambah baru (mirip Pemain Lawan)
+  const [ourSearchQuery, setOurSearchQuery] = useState("");
+  const [showAddOurNew, setShowAddOurNew] = useState(false);
+  const [newOurName, setNewOurName] = useState("");
+  const [newOurClass, setNewOurClass] = useState("");
+  const [pendingOurMembers, setPendingOurMembers] = useState<{ name: string; class: string }[]>([]);
   const [tab, setTab] = useState<"pengaturan" | "pasangan" | "draft">("pengaturan");
   const [draftOur1, setDraftOur1] = useState("");
   const [draftOur2, setDraftOur2] = useState("");
@@ -176,12 +224,10 @@ export default function SparingPage() {
   }
 
   useEffect(() => {
-    if (schedulesLoaded && membersLoaded && matchesLoaded && attendancesLoaded && !firstDataLoaded) {
+    if (schedulesLoaded && !firstDataLoaded) {
       setFirstDataLoaded(true);
     }
-  }, [schedulesLoaded, membersLoaded, matchesLoaded, attendancesLoaded, firstDataLoaded]);
-
-  const modeLabel: Record<string, string> = { "1-30": "1 Game 30 Poin", "1-42": "1 Game 42 Poin", "2-21": "2 Game 21 Poin", "2-15": "2 Game 15 Poin" };
+  }, [schedulesLoaded, firstDataLoaded]);
 
   const sparings = useMemo(() =>
     schedules.filter((s) => s.sparingOpponent).sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()),
@@ -270,9 +316,12 @@ export default function SparingPage() {
     setPendingCourt({});
     const sched = sparings.find((s) => s.id === selSparingId);
     const atts = attendances.filter((a) => a.scheduleId === selSparingId);
-    const ids = atts.filter((a) => a.status === "hadir").map((a) => a.memberId);
+    const ids = atts.filter((a) => a.status === "hadir").map((a) => a.memberId).filter((x): x is string => Boolean(x));
     setSelectedOurIds(ids);
     setShowAddOur(false);
+    setShowAddOurNew(false);
+    setOurSearchQuery("");
+    setPendingOurMembers([]);
     setEditLogo(sched?.logoUrl || "");
     if (sched?.notes) {
       try {
@@ -302,35 +351,54 @@ export default function SparingPage() {
     if (saving) return;
     setSaving(true);
     try {
+      let opponentIds = selectedSparing ? getOpponentMemberIds(selectedSparing) : [];
+
+      // Buat semua member baru (opponent + our) secara paralel agar lebih cepat
+      const [createdOpp, createdOur] = await Promise.all([
+        pendingOpponents.length > 0
+          ? Promise.all(pendingOpponents.map((p) => addMember({ name: p.name, class: p.class, type: "2" })))
+          : Promise.resolve([]),
+        pendingOurMembers.length > 0
+          ? Promise.all(pendingOurMembers.map((p) => addMember({ name: p.name, class: p.class, type: "1" })))
+          : Promise.resolve([]),
+      ]);
+
+      if (createdOpp.length > 0) {
+        opponentIds = [...opponentIds, ...createdOpp.map((m) => m.id)];
+      }
+
+      // Tambahkan ID member baru ke selectedOurIds
+      const newOurIds = createdOur.map((m) => m.id);
+      const allOurIds = [...selectedOurIds, ...newOurIds];
+
+      // Kirim attendance batch dengan semua member (lama + baru)
       await fetch("/api/attendances/batch", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           scheduleId: selSparingId,
-          attendances: selectedOurIds.map((id) => ({ memberId: id, status: "hadir" })),
+          attendances: allOurIds.map((id) => ({ memberId: id, status: "hadir" })),
         }),
       });
-      let opponentIds = selectedSparing ? getOpponentMemberIds(selectedSparing) : [];
-      if (pendingOpponents.length > 0) {
-        const created = await Promise.all(
-          pendingOpponents.map((p) => addMember({ name: p.name, class: p.class, type: "2" }))
-        );
-        opponentIds = [...opponentIds, ...created.map((m) => m.id)];
+
+      if (newOurIds.length > 0) {
+        setSelectedOurIds(allOurIds);
       }
+
       const extra = selectedSparing ? JSON.parse(selectedSparing.notes || "{}") : {};
       await updateSchedule(selSparingId, { notes: JSON.stringify({ ...extra, opponentMemberIds: opponentIds, draftGames, matchesPerRound, totalRounds: totalRoundsSetting, courts: lapanganList, lokasi, htm }), htm: htm || null, logoUrl: editLogo || null });
       setPendingOpponents([]);
+      setPendingOurMembers([]);
       toast("success", "Pengaturan sparing berhasil disimpan");
       setShowAddOur(false);
+      setShowAddOurNew(false);
+      setOurSearchQuery("");
     } catch (err) {
       toast("error", "Gagal: " + (err as Error).message);
     } finally {
       setSaving(false);
     }
   }
-
-  const classOrder = ["A","B","C","D","E","F"];
-  const byClass = (a: ApiMember, b: ApiMember) => (classOrder.indexOf(a.class || "Z") - classOrder.indexOf(b.class || "Z")) || a.name.localeCompare(b.name);
 
   const ourAvailable = useMemo(() => internalMembers.filter((m) => selectedOurIds.includes(m.id)).sort(byClass), [internalMembers, selectedOurIds]);
   const oppAvailable = useMemo(() => {
@@ -405,7 +473,7 @@ export default function SparingPage() {
           }),
         });
         if (!res.ok) throw new Error("Gagal simpan draft");
-        await refreshMatches();
+        await refreshControl();
       }
       if (Object.keys(pendingCourt).length > 0) {
         await Promise.all(
@@ -486,6 +554,12 @@ export default function SparingPage() {
     if (!newOppName.trim() || !newOppClass) return;
     setPendingOpponents((prev) => [...prev, { name: newOppName.trim(), class: newOppClass }]);
     setNewOppName(""); setNewOppClass(""); setShowAddOpp(false);
+  }
+
+  function addNewOurMember() {
+    if (!newOurName.trim() || !newOurClass) return;
+    setPendingOurMembers((prev) => [...prev, { name: newOurName.trim(), class: newOurClass }]);
+    setNewOurName(""); setNewOurClass(""); setShowAddOurNew(false);
   }
 
   const opposePlayers = useMemo(() => {
@@ -787,15 +861,72 @@ export default function SparingPage() {
               </div>
               {/* Add our player */}
               {showAddOur ? (
-                <div className="flex gap-2">
-                  <select value="" onChange={(e) => { if (e.target.value) { toggleOurMember(e.target.value); } }}
-                    className="flex-1 rounded-xl border border-gray-200 px-3 py-2 text-sm shadow-sm focus:border-[var(--color-primary)] focus:ring-2 focus:ring-[var(--color-primary)]/10">
-                    <option value="">Pilih anggota...</option>
-                    {[...internalMembers].filter((m) => !selectedOurIds.includes(m.id)).sort(byClass).map((m) => (
-                      <option key={m.id} value={m.id}>{m.name} ({m.class})</option>
-                    ))}
-                  </select>
-                  <button onClick={() => setShowAddOur(false)} className="rounded-xl border border-gray-200 px-3 py-2 text-sm text-gray-600 hover:bg-gray-50"><X className="h-4 w-4" /></button>
+                <div className="space-y-2">
+                  {/* Search existing members */}
+                  <div className="relative">
+                    <input
+                      value={ourSearchQuery}
+                      onChange={(e) => setOurSearchQuery(e.target.value)}
+                      placeholder="Cari pemain (ketik nama)..."
+                      className="w-full rounded-xl border border-gray-200 px-3 py-2 text-sm shadow-sm focus:border-[var(--color-primary)] focus:ring-2 focus:ring-[var(--color-primary)]/10"
+                      autoFocus
+                    />
+                    {ourSearchQuery.trim() && (
+                      <div className="mt-1 max-h-40 overflow-y-auto rounded-xl border border-gray-200 bg-white shadow-sm">
+                        {[...internalMembers]
+                          .filter((m) => !selectedOurIds.includes(m.id) && m.name.toLowerCase().includes(ourSearchQuery.toLowerCase()))
+                          .sort(byClass)
+                          .map((m) => (
+                            <button
+                              key={m.id}
+                              type="button"
+                              onClick={() => { toggleOurMember(m.id); setOurSearchQuery(""); }}
+                              className="flex w-full items-center justify-between px-3 py-2 text-sm hover:bg-gray-50"
+                            >
+                              <span>{m.name} <span className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-bold ${classBadge[m.class] || "bg-gray-100 text-gray-600"}`}>{m.class}</span></span>
+                              <Plus className="h-3.5 w-3.5 text-gray-400" />
+                            </button>
+                          ))}
+                        {[...internalMembers].filter((m) => !selectedOurIds.includes(m.id) && m.name.toLowerCase().includes(ourSearchQuery.toLowerCase())).length === 0 && (
+                          <p className="px-3 py-2 text-xs text-gray-400">Tidak ditemukan. Tambah pemain baru di bawah.</p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  {/* Pending new members */}
+                  {pendingOurMembers.length > 0 && (
+                    <div className="space-y-1">
+                      {pendingOurMembers.map((p, i) => (
+                        <div key={`pending_our_${i}`} className="rounded-lg border border-dashed border-yellow-300 px-3 py-2 text-sm">
+                          <div className="flex items-center justify-between">
+                            <span>{p.name} <span className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-bold ${classBadge[p.class] || "bg-gray-100 text-gray-600"}`}>{p.class}</span></span>
+                            <button onClick={() => setPendingOurMembers((prev) => prev.filter((_, j) => j !== i))} className="text-gray-400 hover:text-red-500"><XCircle className="h-3.5 w-3.5" /></button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {/* Add new member form */}
+                  {showAddOurNew ? (
+                    <div className="flex flex-wrap gap-2">
+                      <input value={newOurName} onChange={(e) => setNewOurName(e.target.value)} placeholder="Nama pemain baru"
+                        className="w-full rounded-xl border border-gray-200 px-3 py-2 text-sm shadow-sm focus:border-[var(--color-primary)] focus:ring-2 focus:ring-[var(--color-primary)]/10 sm:flex-1 sm:w-auto" />
+                      <div className="flex gap-2 w-full sm:w-auto">
+                        <select value={newOurClass} onChange={(e) => setNewOurClass(e.target.value)}
+                          className="flex-1 rounded-xl border border-gray-200 px-3 py-2 text-sm shadow-sm focus:border-[var(--color-primary)] focus:ring-2 focus:ring-[var(--color-primary)]/10">
+                          <option value="">—</option>
+                          {["A","B","C","D","E","F"].map((c) => <option key={c} value={c}>{c}</option>)}
+                        </select>
+                        <button onClick={addNewOurMember} disabled={!newOurName.trim() || !newOurClass} className="rounded-xl bg-[var(--color-primary)] px-3 py-2 text-sm font-semibold text-white shadow-sm hover:bg-[var(--color-primary-hover)] disabled:opacity-50"><Plus className="h-4 w-4" /></button>
+                        <button onClick={() => { setShowAddOurNew(false); setNewOurName(""); setNewOurClass(""); }} className="rounded-xl border border-gray-200 px-3 py-2 text-sm text-gray-600 hover:bg-gray-50"><X className="h-4 w-4" /></button>
+                      </div>
+                    </div>
+                  ) : (
+                    <button onClick={() => setShowAddOurNew(true)} className="w-full rounded-xl border border-dashed border-gray-300 px-4 py-2.5 text-sm font-medium text-gray-500 hover:border-[var(--color-primary)] hover:text-[var(--color-primary)]"><Plus className="h-3.5 w-3.5 inline" /> Tambah Pemain Baru</button>
+                  )}
+                  <div className="flex justify-end">
+                    <button onClick={() => { setShowAddOur(false); setOurSearchQuery(""); setShowAddOurNew(false); setNewOurName(""); setNewOurClass(""); }} className="rounded-xl border border-gray-200 px-3 py-2 text-sm text-gray-600 hover:bg-gray-50">Selesai</button>
+                  </div>
                 </div>
               ) : (
                 <button onClick={() => setShowAddOur(true)} className="w-full rounded-xl border border-dashed border-gray-300 px-4 py-2.5 text-sm font-medium text-gray-500 hover:border-[var(--color-primary)] hover:text-[var(--color-primary)]"><Plus className="h-3.5 w-3.5 inline" /> Tambah Anggota</button>

@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, Loader2, CalendarDays, UserCheck, Search, X, Trophy, Clock, MapPin, Users, Sparkles, PartyPopper } from "lucide-react";
-import type { ApiSchedule, ApiMember, ApiAttendance } from "@/lib/api-types";
+import type { ApiSchedule, ApiMember, ApiAttendance, ApiInternalPlayer } from "@/lib/api-types";
 import { toDateOnly, todayDateOnly } from "@/lib/utils";
 
 export default function AbsenPage() {
@@ -11,6 +11,7 @@ export default function AbsenPage() {
   const [schedules, setSchedules] = useState<ApiSchedule[]>([]);
   const [members, setMembers] = useState<ApiMember[]>([]);
   const [attendances, setAttendances] = useState<ApiAttendance[]>([]);
+  const [internalPlayers, setInternalPlayers] = useState<ApiInternalPlayer[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [selSched, setSelSched] = useState("");
@@ -19,7 +20,7 @@ export default function AbsenPage() {
   const [pbName, setPbName] = useState("");
   const [pbLogo, setPbLogo] = useState("");
   const [searchQ, setSearchQ] = useState("");
-  const [confirmMember, setConfirmMember] = useState<ApiMember | null>(null);
+  const [confirmMember, setConfirmMember] = useState<{ id: string; name: string; cls: string; isInternal: boolean } | null>(null);
   const [thanksOpen, setThanksOpen] = useState(false);
   const [searchModalOpen, setSearchModalOpen] = useState(false);
   const openedOnceRef = useRef(false);
@@ -49,17 +50,20 @@ export default function AbsenPage() {
     let cancelled = false;
     (async () => {
       try {
-        const [sRes, mRes, aRes] = await Promise.all([
+        const [sRes, mRes, aRes, ipRes] = await Promise.all([
           fetch(`/api/schedules?pbId=${encodeURIComponent(pbId)}`),
           fetch(`/api/members?pbId=${encodeURIComponent(pbId)}`),
           fetch(`/api/attendances?pbId=${encodeURIComponent(pbId)}`),
+          fetch(`/api/internal/players?pbId=${encodeURIComponent(pbId)}`).catch(() => null),
         ]);
         const scheds = await sRes.json() as ApiSchedule[];
         const mems = await mRes.json() as ApiMember[];
         const atts = await aRes.json() as ApiAttendance[];
+        const ips = ipRes && ipRes.ok ? (await ipRes.json() as ApiInternalPlayer[]) : [];
         if (cancelled) return;
         setSchedules(scheds);
         setMembers(mems);
+        setInternalPlayers(Array.isArray(ips) ? ips : []);
         setAttendances(atts);
         const todayScheds = scheds.filter((s) => toDateOnly(s.date) === today && s.status !== "cancelled");
         if (todayScheds.length === 1) setSelSched(todayScheds[0].id);
@@ -78,16 +82,17 @@ export default function AbsenPage() {
   );
 
   useEffect(() => {
-    if (!pbId) return;
+    if (!pbId || !selSched) return;
     const poll = setInterval(async () => {
+      if (document.visibilityState !== "visible") return;
       try {
-        const aRes = await fetch(`/api/attendances?pbId=${encodeURIComponent(pbId)}`);
+        const aRes = await fetch(`/api/attendances?scheduleId=${encodeURIComponent(selSched)}`);
         const atts = await aRes.json() as ApiAttendance[];
-        setAttendances(atts);
+        setAttendances((prev) => [...prev.filter((a) => a.scheduleId !== selSched), ...atts]);
       } catch {}
-    }, 30000);
+    }, 45000);
     return () => clearInterval(poll);
-  }, [pbId]);
+  }, [pbId, selSched]);
 
   useEffect(() => {
     const pb = schedules.find((s) => s.pbId === pbId);
@@ -108,30 +113,37 @@ export default function AbsenPage() {
     return attendances
       .filter((a) => a.scheduleId === selected.id)
       .map((a) => {
-        const m = members.find((x) => x.id === a.memberId);
-        return { att: a, member: m };
+        if (a.memberId) {
+          const m = members.find((x) => x.id === a.memberId);
+          return m ? { att: a, id: m.id, name: m.name, cls: m.class, isInternal: false } : null;
+        }
+        if (a.internalPlayerId) {
+          const p = internalPlayers.find((x) => x.id === a.internalPlayerId);
+          return p ? { att: a, id: p.id, name: p.name, cls: p.class, isInternal: true } : null;
+        }
+        return null;
       })
-      .filter((x) => x.member);
-  }, [selected, attendances, members]);
+      .filter((x): x is NonNullable<typeof x> => Boolean(x));
+  }, [selected, attendances, members, internalPlayers]);
 
   const confirmedIds = useMemo(
-    () => new Set(participants.filter((p) => p.att.status === "hadir").map((p) => p.att.memberId)),
+    () => new Set(participants.filter((p) => p.att.status === "hadir").map((p) => p.id)),
     [participants]
   );
 
   const filteredParticipants = useMemo(() => {
     const q = searchQ.trim().toLowerCase();
     if (!q) return participants;
-    return participants.filter(({ member }) =>
-      member!.name.toLowerCase().includes(q) ||
-      member!.class.toLowerCase().includes(q)
+    return participants.filter((p) =>
+      p.name.toLowerCase().includes(q) ||
+      p.cls.toLowerCase().includes(q)
     );
   }, [participants, searchQ]);
 
-  function handleTapName(member: ApiMember) {
+  function handleTapName(participant: { id: string; name: string; cls: string; isInternal: boolean }) {
     setError("");
     setSearchModalOpen(false);
-    setConfirmMember(member);
+    setConfirmMember(participant);
   }
 
   async function confirmHadir() {
@@ -145,7 +157,7 @@ export default function AbsenPage() {
     setSavingId(memberId);
     setError("");
     try {
-      const existing = participants.find((p) => p.member!.id === memberId)?.att;
+      const existing = participants.find((p) => p.id === memberId)?.att;
       const res = existing
         ? await fetch(`/api/attendances/${existing.id}`, {
             method: "PUT",
@@ -155,7 +167,7 @@ export default function AbsenPage() {
         : await fetch("/api/attendances", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ scheduleId: selected.id, memberId, status: "hadir", confirmedAt: new Date().toISOString() }),
+            body: JSON.stringify(confirmMember.isInternal ? { scheduleId: selected.id, internalPlayerId: memberId, status: "hadir", confirmedAt: new Date().toISOString() } : { scheduleId: selected.id, memberId, status: "hadir", confirmedAt: new Date().toISOString() }),
           });
         if (!res.ok) throw new Error("gagal simpan");
         const updated = await res.json() as ApiAttendance;
@@ -337,17 +349,17 @@ export default function AbsenPage() {
               ) : filteredParticipants.length === 0 ? (
                 <p className="py-8 text-center text-sm text-gray-400">{participants.length === 0 ? "Belum ada peserta terdaftar" : "Tidak ditemukan"}</p>
               ) : (
-                filteredParticipants.map(({ member }) => {
-                  const isDone = doneId === member!.id;
-                  const isSaving = savingId === member!.id;
-                  const isConfirmed = confirmedIds.has(member!.id);
+                filteredParticipants.map((participant) => {
+                  const isDone = doneId === participant.id;
+                  const isSaving = savingId === participant.id;
+                  const isConfirmed = confirmedIds.has(participant.id);
                   return (
-                    <button key={member!.id} onClick={() => handleTapName(member!)} disabled={isSaving}
+                    <button key={participant.id} onClick={() => handleTapName(participant)} disabled={isSaving}
                       className={`flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left transition-all ${isConfirmed ? "bg-[var(--color-primary-light)]" : "bg-gray-50 hover:bg-[var(--color-primary-light)]"} disabled:opacity-60`}>
-                      <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-bold ${isConfirmed ? "bg-[var(--color-primary)] text-white" : "bg-white text-[var(--color-primary)] shadow-sm"}`}>{member!.name[0]}</span>
+                      <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-bold ${isConfirmed ? "bg-[var(--color-primary)] text-white" : "bg-white text-[var(--color-primary)] shadow-sm"}`}>{participant.name[0]}</span>
                       <span className="flex-1">
-                        <span className="block text-sm font-medium text-gray-900">{member!.name}</span>
-                        <span className="block text-xs text-gray-400">Kelas {member!.class}</span>
+                        <span className="block text-sm font-medium text-gray-900">{participant.name}</span>
+                        <span className="block text-xs text-gray-400">Kelas {participant.cls}{participant.isInternal ? " • Insidentil" : ""}</span>
                       </span>
                       {isSaving ? <Loader2 className="h-4 w-4 animate-spin text-[var(--color-primary)]" />
                         : isDone ? <Check className="h-5 w-5 text-green-600" />
@@ -369,7 +381,7 @@ export default function AbsenPage() {
                 {confirmMember.name[0]}
               </span>
               <h2 className="mt-3 text-lg font-extrabold text-white">{confirmMember.name}</h2>
-              <p className="mt-0.5 text-sm text-white/70">Kelas {confirmMember.class}</p>
+              <p className="mt-0.5 text-sm text-white/70">Kelas {confirmMember.cls}</p>
             </div>
             <div className="px-6 py-5">
               {confirmedIds.has(confirmMember.id) ? (

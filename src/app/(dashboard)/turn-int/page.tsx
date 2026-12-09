@@ -15,6 +15,7 @@ import { ListTab } from "@/components/turn-int/list-tab";
 import { StandingsTab } from "@/components/turn-int/standings-tab";
 import { MvpTab } from "@/components/turn-int/mvp-tab";
 import { RulesTab } from "@/components/turn-int/rules-tab";
+import { LoadingOverlay } from "@/components/turn-int/loading-overlay";
 
 type Tab = "setup" | "players" | "matches" | "list" | "standings" | "mvp" | "rules";
 
@@ -37,6 +38,7 @@ export default function TurnIntPage() {
   const [allowedTabs, setAllowedTabs] = useState<Tab[]>(TABS.map((t) => t.key));
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
 
   const loadEvents = useCallback(async (preferredId?: string) => {
     try {
@@ -57,11 +59,14 @@ export default function TurnIntPage() {
 
   const reload = useCallback(async () => {
     if (!eventId) { setDetail(null); return; }
+    setRefreshing(true);
     try {
       const data = await apiFetch<ApiInternalDetail>(`/api/internal/${eventId}`);
       setDetail(data);
     } catch (e) {
       toast("error", "Gagal memuat detail: " + (e as Error).message);
+    } finally {
+      setRefreshing(false);
     }
   }, [eventId, toast]);
 
@@ -133,6 +138,8 @@ export default function TurnIntPage() {
 
   return (
     <div className="space-y-5">
+      <LoadingOverlay show={creating} text="Membuat turnamen..." />
+      <LoadingOverlay show={refreshing && !creating} text="Memuat data..." />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-[var(--color-primary)]">Turn Int</h1>
@@ -180,11 +187,11 @@ export default function TurnIntPage() {
           <p className="mt-1 text-sm text-gray-400">Klik “Turnamen Baru” untuk membuat event beserta tim A–D.</p>
         </div>
       ) : tab === "setup" ? (
-        <SetupTab detail={detail} reload={reload} onDeleted={() => loadEvents()} />
+        <SetupTab detail={detail} reload={reload} patchDetail={(fn) => setDetail((prev) => (prev ? fn(prev) : prev))} onDeleted={() => loadEvents()} />
       ) : tab === "players" ? (
-        <PlayersTab detail={detail} reload={reload} />
+        <PlayersTab detail={detail} reload={reload} patchDetail={(fn) => setDetail((prev) => (prev ? fn(prev) : prev))} />
       ) : tab === "matches" ? (
-        <MatchesTab detail={detail} reload={reload} />
+        <MatchesTab detail={detail} reload={reload} patchDetail={(fn) => setDetail((prev) => (prev ? fn(prev) : prev))} />
       ) : tab === "list" ? (
         <ListTab detail={detail} reload={reload} />
       ) : tab === "standings" ? (

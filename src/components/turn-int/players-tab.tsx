@@ -3,6 +3,7 @@
 import { useMemo, useRef, useState } from "react";
 import { apiFetch } from "@/lib/api-store";
 import { useToast } from "@/components/toast";
+import { LoadingOverlay } from "@/components/turn-int/loading-overlay";
 import { teamProgress } from "@/lib/internal-stats";
 import type { ApiInternalPlayer } from "@/lib/api-types";
 import { Plus, Pencil, Trash2, Upload, Download, Search, Mars, Venus, Sparkles } from "lucide-react";
@@ -23,7 +24,7 @@ function parseClassQuotas(json: string | undefined | null): Record<string, numbe
   return { D: 2, E: 2, F: 3, G: 3 };
 }
 
-export function PlayersTab({ detail, reload }: TurnIntTabProps) {
+export function PlayersTab({ detail, reload, patchDetail }: TurnIntTabProps) {
   const { toast } = useToast();
   const { tournament, teams, players } = detail;
   const classQuotas = parseClassQuotas(tournament.classQuotas);
@@ -38,6 +39,7 @@ export function PlayersTab({ detail, reload }: TurnIntTabProps) {
   const [saving, setSaving] = useState(false);
   const [importing, setImporting] = useState(false);
   const [assigning, setAssigning] = useState(false);
+  const [busyText, setBusyText] = useState<string | null>(null);
 
   const filtered = useMemo(() => players
     .filter((p) => filterTeam === "all" || (filterTeam === "unassigned" ? !p.teamId : p.teamId === filterTeam))
@@ -56,21 +58,32 @@ export function PlayersTab({ detail, reload }: TurnIntTabProps) {
   }
 
   async function savePlayer() {
-    if (!form.name.trim() || !form.teamId) {
-      toast("error", "Nama dan tim wajib diisi");
+    if (saving || busyText) return;
+    if (!form.name.trim()) {
+      toast("error", "Nama wajib diisi");
       return;
     }
     setSaving(true);
     try {
+      let saved: ApiInternalPlayer;
       if (editId) {
-        await apiFetch(`/api/internal/${tournament.id}/players/${editId}`, { method: "PUT", body: JSON.stringify(form) });
+        saved = await apiFetch<ApiInternalPlayer>(`/api/internal/${tournament.id}/players/${editId}`, { method: "PUT", body: JSON.stringify(form) });
         toast("success", "Pemain diperbarui");
       } else {
-        await apiFetch(`/api/internal/${tournament.id}/players`, { method: "POST", body: JSON.stringify(form) });
+        saved = await apiFetch<ApiInternalPlayer>(`/api/internal/${tournament.id}/players`, { method: "POST", body: JSON.stringify(form) });
         toast("success", "Pemain ditambahkan");
       }
       resetForm();
-      await reload();
+      if (patchDetail) {
+        const savedPlayer = saved;
+        const wasEdit = !!editId;
+        patchDetail((d) => ({
+          ...d,
+          players: wasEdit ? d.players.map((p) => (p.id === savedPlayer.id ? savedPlayer : p)) : [...d.players, savedPlayer],
+        }));
+      } else {
+        await reload();
+      }
     } catch (e) {
       toast("error", "Gagal menyimpan pemain: " + (e as Error).message);
     } finally {
@@ -79,13 +92,18 @@ export function PlayersTab({ detail, reload }: TurnIntTabProps) {
   }
 
   async function deletePlayer(player: ApiInternalPlayer) {
+    if (busyText) return;
     if (!window.confirm(`Hapus pemain ${player.name}?`)) return;
+    setBusyText("Menghapus pemain...");
     try {
       await apiFetch(`/api/internal/${tournament.id}/players/${player.id}`, { method: "DELETE" });
       toast("success", "Pemain dihapus");
-      await reload();
+      if (patchDetail) patchDetail((d) => ({ ...d, players: d.players.filter((p) => p.id !== player.id) }));
+      else await reload();
     } catch (e) {
       toast("error", "Gagal menghapus pemain: " + (e as Error).message);
+    } finally {
+      setBusyText(null);
     }
   }
 
@@ -167,6 +185,10 @@ export function PlayersTab({ detail, reload }: TurnIntTabProps) {
 
   return (
     <div className="space-y-5">
+      <LoadingOverlay
+        show={saving || importing || assigning || busyText !== null}
+        text={busyText ?? (saving ? "Menyimpan pemain..." : importing ? "Mengimpor pemain..." : "Mengatur tim otomatis...")}
+      />
       <section className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-lg font-semibold">Master Pemain Turn Int</h2>
@@ -276,7 +298,7 @@ export function PlayersTab({ detail, reload }: TurnIntTabProps) {
                   <td className="text-gray-500">{p.note || "-"}</td>
                   <td className="text-right">
                     <button onClick={() => startEdit(p)} className="rounded p-1.5 text-gray-500 hover:bg-gray-100"><Pencil className="h-4 w-4" /></button>
-                    <button onClick={() => deletePlayer(p)} className="rounded p-1.5 text-red-500 hover:bg-red-50"><Trash2 className="h-4 w-4" /></button>
+                    <button onClick={() => deletePlayer(p)} disabled={busyText !== null} className="rounded p-1.5 text-red-500 hover:bg-red-50 disabled:opacity-50"><Trash2 className="h-4 w-4" /></button>
                   </td>
                 </tr>
               ))}

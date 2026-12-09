@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useApi } from "@/lib/api-store";
+import { useControlData, useApi, apiFetch } from "@/lib/api-store";
 import type { ApiMatch, ApiSchedule, ApiMember, ApiAttendance, ApiMatchHistory } from "@/lib/api-types";
 import { useToast } from "@/components/toast";
 import { Swords, UserPlus, Trophy, Medal, Users, Check, XIcon, Plus, ListChecks, Play, BarChart3, Pencil, Clock, Radio, Timer, Star, Loader2, Shuffle } from "lucide-react";
@@ -9,7 +9,6 @@ import CourtIcon from "@/components/court-icon";
 import { LoadingSpinner } from "@/components/loading-spinner";
 import { buildPairingSuggestions, type PairingRecord, type PairingSuggestion } from "@/lib/pairing";
 import { toDateOnly, todayDateOnly } from "@/lib/utils";
-import { writeLiveScore, readLiveScore } from "@/lib/firebase";
 
 type Group = { id: string; name: string; memberIds: string[] };
 
@@ -22,11 +21,23 @@ const courtColors = [
 ];
 
 export default function MabarPage() {
-  const { items: schedules, update: updateSchedule, loaded: schedulesLoaded, refresh: refreshSchedules } = useApi<ApiSchedule>("schedules");
-  const { items: members, loaded: membersLoaded, refresh: refreshMembers } = useApi<ApiMember>("members");
+  const controlData = useControlData(0);
+  const schedules = controlData.schedules;
+  const members = controlData.members;
+  const matches = controlData.matches;
+  const schedulesLoaded = controlData.loaded;
+  const membersLoaded = controlData.loaded;
+  const matchesLoaded = controlData.loaded;
+  const refreshControl = controlData.refresh;
+
   const { items: attendances, update: updateAtt, add: addAtt, remove: removeAtt, batch: batchAtt, loaded: attendancesLoaded, refresh: refreshAttendances } = useApi<ApiAttendance>("attendances", "", 60000);
-  const { items: matches, add: addMatch, update: updateMatch, remove: removeMatch, loaded: matchesLoaded, refresh: refreshMatches } = useApi<ApiMatch>("matches");
   const { items: history, add: addHistory, loaded: historyLoaded, refresh: refreshHistory } = useApi<ApiMatchHistory>("match-history");
+
+  const pbId = typeof window !== "undefined" ? (JSON.parse(localStorage.getItem("user") || "{}").pbId || "") : "";
+  const updateSchedule = async (id: string, data: Record<string, unknown>) => apiFetch<ApiSchedule>(`/api/schedules/${id}`, { method: "PUT", body: JSON.stringify(data), headers: { "Content-Type": "application/json", "x-pb-id": pbId } });
+  const addMatch = async (data: Record<string, unknown>) => apiFetch<ApiMatch>(`/api/matches`, { method: "POST", body: JSON.stringify(data), headers: { "Content-Type": "application/json", "x-pb-id": pbId } });
+  const updateMatch = async (id: string, data: Record<string, unknown>) => apiFetch<ApiMatch>(`/api/matches/${id}`, { method: "PUT", body: JSON.stringify(data), headers: { "Content-Type": "application/json", "x-pb-id": pbId } });
+  const removeMatch = async (id: string) => { await apiFetch(`/api/matches/${id}`, { method: "DELETE", headers: { "Content-Type": "application/json", "x-pb-id": pbId } }); };
 
   const today = todayDateOnly();
   const todaySchedules = schedules.filter((s) => toDateOnly(s.date) === today && s.status !== "cancelled");
@@ -35,8 +46,8 @@ export default function MabarPage() {
   const noSchedule = todaySchedules.length === 0;
 
   const atts = useMemo(() => attendances.filter((a) => a.scheduleId === selId), [attendances, selId]);
-  const hadirIds = useMemo(() => Array.from(new Set(atts.filter((a) => a.status === "hadir").map((a) => a.memberId))), [atts]);
-  const invitedIds = useMemo(() => Array.from(new Set(atts.map((a) => a.memberId))), [atts]);
+  const hadirIds = useMemo(() => Array.from(new Set(atts.filter((a) => a.status === "hadir").map((a) => a.memberId).filter((x): x is string => Boolean(x)))), [atts]);
+  const invitedIds = useMemo(() => Array.from(new Set(atts.map((a) => a.memberId).filter((x): x is string => Boolean(x)))), [atts]);
 
   const courts = useMemo(() => {
     if (!schedule?.courts) return [];
@@ -80,6 +91,28 @@ export default function MabarPage() {
   const [assignCourtFor, setAssignCourtFor] = useState<string | null>(null);
   const [scoringByCourt, setScoringByCourt] = useState<Record<number, string | null>>({});
   const [scoringMatch, setScoringMatch] = useState<ApiMatch | null>(null);
+  const scoringDirtyRef = useRef(false);
+  const scoringSwappedRef = useRef(false);
+  const scoringStartedIdsRef = useRef<Set<string>>(new Set());
+
+  // Skor disimpan lokal selama pertandingan berjalan. Flush ke DB hanya saat
+  // akhir game, akhir pertandingan, atau tab ditutup/di-background.
+  useEffect(() => {
+    if (!scoringMatch) return;
+    const flush = () => {
+      if (!scoringDirtyRef.current) return;
+      const m = scoringMatch;
+      scoringSaveToSupabase(m.id, scoringBuildScorePayload(m));
+      scoringDirtyRef.current = false;
+    };
+    const onVis = () => { if (document.visibilityState === "hidden") flush(); };
+    window.addEventListener("pagehide", flush);
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [scoringMatch]);
   const [scoringCurGame, setScoringCurGame] = useState<1 | 2 | 3>(1);
   const [scoringSaving, setScoringSaving] = useState(false);
   const [scoringLoading, setScoringLoading] = useState(false);
@@ -96,11 +129,11 @@ export default function MabarPage() {
   const refreshAll = useCallback(async () => {
     setRefreshing(true);
     try {
-      await Promise.all([refreshSchedules(), refreshMembers(), refreshAttendances(), refreshMatches(), refreshHistory()]);
+      await Promise.all([refreshControl(), refreshAttendances(), refreshHistory()]);
     } finally {
       setRefreshing(false);
     }
-  }, [refreshSchedules, refreshMembers, refreshAttendances, refreshMatches, refreshHistory]);
+  }, [refreshControl, refreshAttendances, refreshHistory]);
 
   function getGameMode(): string {
     if (!schedule?.notes) return "";
@@ -176,11 +209,10 @@ export default function MabarPage() {
 
   async function assignCourt(matchId: string, courtIdx: number) {
     await updateMatch(matchId, { courtNumber: courtIdx + 1 });
-    writeLiveScore(matchId, { courtNumber: courtIdx + 1 });
     setAssignCourtFor(null);
   }
 
-  async function handleScore(match: ApiMatch, score1: number, score2: number, cockCount: number, score1g2?: number, score2g2?: number, score1g3?: number, score2g3?: number, skipHistory = false) {
+  async function handleScore(match: ApiMatch, score1: number, score2: number, cockCount: number, score1g2?: number, score2g2?: number, score1g3?: number, score2g3?: number, skipHistory = false, notes?: string) {
     const m = match;
     let winner: number | null = null;
     if (m.totalGames === 1) {
@@ -196,8 +228,15 @@ export default function MabarPage() {
     const upd: Record<string, unknown> = { scoreTeam1: score1, scoreTeam2: score2, winnerTeam: winner, status: "completed", cockCount };
     if (score1g2 !== undefined) { upd.scoreTeam1Game2 = score1g2; upd.scoreTeam2Game2 = score2g2; }
     if (score1g3 !== undefined) { upd.scoreTeam1Game3 = score1g3; upd.scoreTeam2Game3 = score2g3; } else { upd.scoreTeam1Game3 = null; upd.scoreTeam2Game3 = null; }
+    if (notes !== undefined) upd.notes = notes;
+    // Bila sisi tim pernah ditukar, ID pemain ikut disimpan agar skor tetap cocok.
+    if (scoringSwappedRef.current) {
+      upd.team1Player1Id = m.team1Player1Id;
+      upd.team1Player2Id = m.team1Player2Id;
+      upd.team2Player1Id = m.team2Player1Id;
+      upd.team2Player2Id = m.team2Player2Id;
+    }
     await updateMatch(m.id, upd);
-    writeLiveScore(m.id, { courtNumber: m.courtNumber, scoreTeam1: score1, scoreTeam2: score2, scoreTeam1Game2: score1g2 ?? null, scoreTeam2Game2: score2g2 ?? null, scoreTeam1Game3: score1g3 ?? null, scoreTeam2Game3: score2g3 ?? null, winnerTeam: winner, status: "completed", isActive: false });
     const team1 = [m.team1Player1Id, m.team1Player2Id], team2 = [m.team2Player1Id, m.team2Player2Id];
     if (skipHistory) return;
     for (const memberId of [...team1, ...team2]) {
@@ -213,9 +252,8 @@ export default function MabarPage() {
   }
 
   async function handleFinish(matchId: string) {
-    const m = matches.find((x) => x.id === matchId); if (!m) return;
+    if (!matches.some((x) => x.id === matchId)) return;
     await updateMatch(matchId, { status: "completed", winnerTeam: null });
-    writeLiveScore(matchId, { courtNumber: m.courtNumber, status: "completed", winnerTeam: null, isActive: false });
   }
 
   function scoringModeLabel(m: ApiMatch): string {
@@ -230,9 +268,30 @@ export default function MabarPage() {
     const pbId = JSON.parse(localStorage.getItem("user") || "{}").pbId || "";
     fetch(`/api/matches/${id}`, {
       method: "PUT",
-      headers: { "Content-Type": "application/json", "x-pbId": pbId },
+      headers: { "Content-Type": "application/json", "x-pb-id": pbId },
       body: JSON.stringify(data),
+      keepalive: true,
     }).catch(() => {});
+  }
+  /** Payload skor lengkap — dipakai flush saat akhir game / akhir match / tab ditutup. */
+  function scoringBuildScorePayload(m: ApiMatch, extra: Record<string, unknown> = {}): Record<string, unknown> {
+    const payload: Record<string, unknown> = {
+      scoreTeam1: m.scoreTeam1 ?? null,
+      scoreTeam2: m.scoreTeam2 ?? null,
+      scoreTeam1Game2: m.scoreTeam1Game2 ?? null,
+      scoreTeam2Game2: m.scoreTeam2Game2 ?? null,
+      scoreTeam1Game3: m.scoreTeam1Game3 ?? null,
+      scoreTeam2Game3: m.scoreTeam2Game3 ?? null,
+      notes: m.notes ?? null,
+    };
+    // Tim hanya ikut ditulis bila pernah ditukar (pemain diganti sisi).
+    if (scoringSwappedRef.current) {
+      payload.team1Player1Id = m.team1Player1Id;
+      payload.team1Player2Id = m.team1Player2Id;
+      payload.team2Player1Id = m.team2Player1Id;
+      payload.team2Player2Id = m.team2Player2Id;
+    }
+    return { ...payload, ...extra };
   }
   function scoringGetTimeNotes(extra: Record<string, unknown>) {
     const existing = scoringMatch?.notes;
@@ -243,31 +302,13 @@ export default function MabarPage() {
     if (scoringStartedAtRef.current && !extra.startedAt) obj.startedAt = scoringStartedAtRef.current;
     return JSON.stringify({ ...obj, ...extra });
   }
-  function scoringSetOptimistic(id: string, data: Record<string, unknown>) {
-    writeLiveScore(id, {
-      courtNumber: scoringMatch?.courtNumber ?? null,
-      ...data,
-    } as Record<string, unknown>);
-    scoringSaveToSupabase(id, data);
-  }
   function openScoringScore(m: ApiMatch) {
     setScoringByCourt((p) => ({ ...p, [m.courtNumber ?? 0]: m.id }));
-    const courtNo = m.courtNumber ?? 0;
-    matches.forEach((x) => {
-      if (x.id !== m.id && x.courtNumber === courtNo && x.status !== "completed") {
-        writeLiveScore(x.id, { isActive: false });
-      }
-    });
-    writeLiveScore(m.id, { isActive: true });
     setScoringMatch(m);
     setScoringCurGame(1);
-    setScoringLoading(true);
-    if (m.status === "completed") { setScoringLoading(false); return; }
-    readLiveScore(m.id).then((live) => {
-      if (live) {
-        setScoringMatch((prev) => prev ? { ...prev, scoreTeam1: (live.scoreTeam1 as number) ?? prev.scoreTeam1, scoreTeam2: (live.scoreTeam2 as number) ?? prev.scoreTeam2, scoreTeam1Game2: (live.scoreTeam1Game2 as number) ?? prev.scoreTeam1Game2, scoreTeam2Game2: (live.scoreTeam2Game2 as number) ?? prev.scoreTeam2Game2, scoreTeam1Game3: (live.scoreTeam1Game3 as number) ?? prev.scoreTeam1Game3, scoreTeam2Game3: (live.scoreTeam2Game3 as number) ?? prev.scoreTeam2Game3, status: (live.status as string) || prev.status, winnerTeam: (live.winnerTeam as number) ?? prev.winnerTeam, courtNumber: (live.courtNumber as number) ?? prev.courtNumber } : null);
-      }
-    }).catch(() => {}).finally(() => { setScoringLoading(false); });
+    scoringDirtyRef.current = false;
+    scoringSwappedRef.current = false;
+    setScoringLoading(false);
   }
   function closeScoringScore() {
     setScoringMatch(null);
@@ -288,8 +329,13 @@ export default function MabarPage() {
       setScoringStartedAt(Date.now());
       scoringStartedAtRef.current = startIso;
       const notesStr = scoringGetTimeNotes({ startedAt: startIso });
-      setScoringMatch((prev) => prev ? { ...prev, notes: notesStr } as ApiMatch : prev);
-      scoringSetOptimistic(scoringMatch.id, { scoreTeam1: 0, scoreTeam2: 0, notes: notesStr });
+      const next = { ...scoringMatch, scoreTeam1: 0, scoreTeam2: 0, notes: notesStr } as ApiMatch;
+      setScoringMatch(next);
+      if (!scoringStartedIdsRef.current.has(scoringMatch.id)) {
+        scoringStartedIdsRef.current.add(scoringMatch.id);
+        scoringSaveToSupabase(next.id, { scoreTeam1: 0, scoreTeam2: 0, notes: notesStr });
+      }
+      scoringDirtyRef.current = false;
     }
   }, [scoringMatch?.id]);
 
@@ -323,13 +369,13 @@ export default function MabarPage() {
   }
   function scoringAddScore(team: 1 | 2) {
     if (!scoringMatch) return;
+    scoringDirtyRef.current = true;
     const m = scoringMatch;
     const s1 = m.scoreTeam1 || 0, s2 = m.scoreTeam2 || 0;
     if (!scoringIsTwoGame(m)) {
       const ns1 = team === 1 ? s1 + 1 : s1;
       const ns2 = team === 2 ? s2 + 1 : s2;
       setScoringMatch({ ...m, scoreTeam1: ns1, scoreTeam2: ns2, lastScorer: team } as unknown as ApiMatch);
-      scoringSetOptimistic(m.id, { scoreTeam1: ns1, scoreTeam2: ns2, lastScorer: team });
       return;
     }
     const g2s1 = m.scoreTeam1Game2 || 0, g2s2 = m.scoreTeam2Game2 || 0;
@@ -338,28 +384,25 @@ export default function MabarPage() {
       if (scoringIsGameWon(s1, s2, m)) return;
       const ns1 = team === 1 ? s1 + 1 : s1, ns2 = team === 2 ? s2 + 1 : s2;
       setScoringMatch({ ...m, scoreTeam1: ns1, scoreTeam2: ns2, lastScorer: team } as unknown as ApiMatch);
-      scoringSetOptimistic(m.id, { scoreTeam1: ns1, scoreTeam2: ns2, lastScorer: team });
     } else if (scoringCurGame === 2) {
       if (scoringIsGameWon(g2s1, g2s2, m)) return;
       const ns1 = team === 1 ? g2s1 + 1 : g2s1, ns2 = team === 2 ? g2s2 + 1 : g2s2;
       setScoringMatch({ ...m, scoreTeam1Game2: ns1, scoreTeam2Game2: ns2, lastScorer: team } as unknown as ApiMatch);
-      scoringSetOptimistic(m.id, { scoreTeam1Game2: ns1, scoreTeam2Game2: ns2, lastScorer: team });
     } else {
       if (scoringIsGameWon(g3s1, g3s2, m)) return;
       const ns1 = team === 1 ? g3s1 + 1 : g3s1, ns2 = team === 2 ? g3s2 + 1 : g3s2;
       setScoringMatch({ ...m, scoreTeam1Game3: ns1, scoreTeam2Game3: ns2, lastScorer: team } as unknown as ApiMatch);
-      scoringSetOptimistic(m.id, { scoreTeam1Game3: ns1, scoreTeam2Game3: ns2, lastScorer: team });
     }
   }
   function scoringSubtractScore(team: 1 | 2) {
     if (!scoringMatch) return;
+    scoringDirtyRef.current = true;
     const m = scoringMatch;
     const s1 = m.scoreTeam1 || 0, s2 = m.scoreTeam2 || 0;
     if (!scoringIsTwoGame(m)) {
       const ns1 = team === 1 ? Math.max(0, s1 - 1) : s1;
       const ns2 = team === 2 ? Math.max(0, s2 - 1) : s2;
       setScoringMatch({ ...m, scoreTeam1: ns1, scoreTeam2: ns2 } as unknown as ApiMatch);
-      scoringSetOptimistic(m.id, { scoreTeam1: ns1, scoreTeam2: ns2 });
       return;
     }
     const g2s1 = m.scoreTeam1Game2 || 0, g2s2 = m.scoreTeam2Game2 || 0;
@@ -367,15 +410,12 @@ export default function MabarPage() {
     if (scoringCurGame === 1) {
       const ns1 = team === 1 ? Math.max(0, s1 - 1) : s1, ns2 = team === 2 ? Math.max(0, s2 - 1) : s2;
       setScoringMatch({ ...m, scoreTeam1: ns1, scoreTeam2: ns2 } as unknown as ApiMatch);
-      scoringSetOptimistic(m.id, { scoreTeam1: ns1, scoreTeam2: ns2 });
     } else if (scoringCurGame === 2) {
       const ns1 = team === 1 ? Math.max(0, g2s1 - 1) : g2s1, ns2 = team === 2 ? Math.max(0, g2s2 - 1) : g2s2;
       setScoringMatch({ ...m, scoreTeam1Game2: ns1, scoreTeam2Game2: ns2 } as unknown as ApiMatch);
-      scoringSetOptimistic(m.id, { scoreTeam1Game2: ns1, scoreTeam2Game2: ns2 });
     } else {
       const ns1 = team === 1 ? Math.max(0, g3s1 - 1) : g3s1, ns2 = team === 2 ? Math.max(0, g3s2 - 1) : g3s2;
       setScoringMatch({ ...m, scoreTeam1Game3: ns1, scoreTeam2Game3: ns2 } as unknown as ApiMatch);
-      scoringSetOptimistic(m.id, { scoreTeam1Game3: ns1, scoreTeam2Game3: ns2 });
     }
   }
   function scoringSwapTeams() {
@@ -395,14 +435,8 @@ export default function MabarPage() {
       scoreTeam1Game3: s.scoreTeam2Game3, scoreTeam2Game3: s.scoreTeam1Game3,
     };
     setScoringMatch({ ...next, ...(swappedScorer !== null ? { lastScorer: swappedScorer } : {}) } as unknown as ApiMatch);
-    scoringSetOptimistic(s.id, {
-      team1Player1Id: s.team2Player1Id, team1Player2Id: s.team2Player2Id,
-      team2Player1Id: s.team1Player1Id, team2Player2Id: s.team1Player2Id,
-      scoreTeam1: s.scoreTeam2, scoreTeam2: s.scoreTeam1,
-      scoreTeam1Game2: s.scoreTeam2Game2, scoreTeam2Game2: s.scoreTeam1Game2,
-      scoreTeam1Game3: s.scoreTeam2Game3, scoreTeam2Game3: s.scoreTeam1Game3,
-      ...(swappedScorer !== null ? { lastScorer: swappedScorer } : {}),
-    });
+    scoringDirtyRef.current = true;
+    scoringSwappedRef.current = !scoringSwappedRef.current;
   }
   async function scoringFinishMatch() {
     if (!scoringMatch) return;
@@ -410,14 +444,9 @@ export default function MabarPage() {
     const m = scoringMatch;
     const s1 = m.scoreTeam1 || 0, s2 = m.scoreTeam2 || 0;
     const endedIso = new Date().toISOString();
-    await handleScore(m, s1, s2, Number(scoringCockCount) || 0, m.scoreTeam1Game2 ?? undefined, m.scoreTeam2Game2 ?? undefined, m.scoreTeam1Game3 ?? undefined, m.scoreTeam2Game3 ?? undefined, m.status === "completed");
-    try {
-      await fetch(`/api/matches/${m.id}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json", "x-pbId": JSON.parse(localStorage.getItem("user") || "{}").pbId || "" },
-        body: JSON.stringify({ notes: scoringGetTimeNotes({ endedAt: endedIso }) }),
-      });
-    } catch {}
+    const notesStr = scoringGetTimeNotes({ endedAt: endedIso });
+    await handleScore(m, s1, s2, Number(scoringCockCount) || 0, m.scoreTeam1Game2 ?? undefined, m.scoreTeam2Game2 ?? undefined, m.scoreTeam1Game3 ?? undefined, m.scoreTeam2Game3 ?? undefined, m.status === "completed", notesStr);
+    scoringDirtyRef.current = false;
     setScoringConfirmFinish(false);
     closeScoringScore();
     setScoringSaving(false);
@@ -425,15 +454,19 @@ export default function MabarPage() {
   function scoringFinishGame1() {
     if (!scoringMatch) return;
     const notesStr = scoringGetTimeNotes({ game1Finished: true });
-    setScoringMatch({ ...scoringMatch, notes: notesStr } as unknown as ApiMatch);
-    scoringSaveToSupabase(scoringMatch.id, { notes: notesStr });
+    const next = { ...scoringMatch, notes: notesStr } as ApiMatch;
+    setScoringMatch(next);
+    scoringSaveToSupabase(next.id, scoringBuildScorePayload(next));
+    scoringDirtyRef.current = false;
     setScoringCurGame(2);
   }
   function scoringFinishGame2() {
     if (!scoringMatch) return;
     const notesStr = scoringGetTimeNotes({ game2Finished: true });
-    setScoringMatch({ ...scoringMatch, notes: notesStr } as unknown as ApiMatch);
-    scoringSaveToSupabase(scoringMatch.id, { notes: notesStr });
+    const next = { ...scoringMatch, notes: notesStr } as ApiMatch;
+    setScoringMatch(next);
+    scoringSaveToSupabase(next.id, scoringBuildScorePayload(next));
+    scoringDirtyRef.current = false;
     setScoringCurGame(3);
   }
 
@@ -964,7 +997,7 @@ function AttendanceModal({ members, attendances: atts, selId, batchAtt, onClose 
 }) {
   const { toast } = useToast();
   const [selected, setSelected] = useState<Set<string>>(() =>
-    new Set(atts.filter((a) => a.status === "hadir").map((a) => a.memberId))
+    new Set(atts.filter((a) => a.status === "hadir").map((a) => a.memberId).filter((x): x is string => Boolean(x)))
   );
   const touchedRef = useRef<Set<string>>(new Set());
   const [saving, setSaving] = useState(false);
@@ -975,6 +1008,7 @@ function AttendanceModal({ members, attendances: atts, selId, batchAtt, onClose 
       const next = new Set(prev);
       let changed = false;
       atts.forEach((a) => {
+        if (!a.memberId) return;
         if (touchedRef.current.has(a.memberId)) return;
         const shouldCheck = a.status === "hadir";
         if (shouldCheck && !next.has(a.memberId)) { next.add(a.memberId); changed = true; }
@@ -990,6 +1024,7 @@ function AttendanceModal({ members, attendances: atts, selId, batchAtt, onClose 
   const uniqueAtts = useMemo(() => {
     const map = new Map<string, ApiAttendance>();
     for (const a of atts) {
+      if (!a.memberId) continue;
       const prev = map.get(a.memberId);
       if (!prev) map.set(a.memberId, a);
       else {
@@ -1021,6 +1056,7 @@ function AttendanceModal({ members, attendances: atts, selId, batchAtt, onClose 
     try {
       const changes: { memberId: string; status: string }[] = [];
       for (const att of atts) {
+        if (!att.memberId) continue;
         if (selected.has(att.memberId)) {
           if (att.status !== "hadir") changes.push({ memberId: att.memberId, status: "hadir" });
         } else {
@@ -1064,12 +1100,13 @@ function AttendanceModal({ members, attendances: atts, selId, batchAtt, onClose 
             <p className="py-8 text-center text-sm text-gray-500">{searchAbsen ? "Anggota tidak ditemukan" : "Belum ada peserta."}</p>
           ) : filtered.map((att) => {
             const m = members.find((x) => x.id === att.memberId);
-            if (!m) return null;
-            const checked = selected.has(att.memberId);
+            const memberId = att.memberId;
+            if (!m || !memberId) return null;
+            const checked = selected.has(memberId);
             return (
               <label key={att.id} className={`flex cursor-pointer items-center justify-between rounded-xl px-4 py-3 transition-colors ${saving ? "" : "hover:bg-gray-50"}`}>
                 <div className="flex items-center gap-3">
-                  <input type="checkbox" checked={checked} disabled={saving} onChange={() => toggle(att.memberId)}
+                  <input type="checkbox" checked={checked} disabled={saving} onChange={() => toggle(memberId)}
                     className="h-5 w-5 rounded border-gray-300 text-[var(--color-primary)] focus:ring-[var(--color-primary)] disabled:opacity-50" />
                   <span className="text-sm font-medium text-gray-900">{m.name} <span className="text-xs text-gray-400">{m.class}</span></span>
                 </div>

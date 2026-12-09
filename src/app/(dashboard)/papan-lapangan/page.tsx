@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
-import { useApi } from "@/lib/api-store";
+import { useControlData } from "@/lib/api-store";
 import type { ApiMatch, ApiSchedule, ApiMember } from "@/lib/api-types";
 import { Clock, Radio, Timer, Star, Grid3X3 } from "lucide-react";
 import CourtIcon from "@/components/court-icon";
@@ -18,9 +18,13 @@ const courtColors = [
 ];
 
 export default function PapanLapanganPage() {
-  const { items: schedules, loaded: schedulesLoaded } = useApi<ApiSchedule>("schedules");
-  const { items: members, loaded: membersLoaded } = useApi<ApiMember>("members");
-  const { items: matches, loaded: matchesLoaded } = useApi<ApiMatch>("matches");
+  const controlData = useControlData(0);
+  const schedules = controlData.schedules;
+  const members = controlData.members;
+  const matches = controlData.matches;
+  const schedulesLoaded = controlData.loaded;
+  const membersLoaded = controlData.loaded;
+  const matchesLoaded = controlData.loaded;
 
   const today = todayDateOnly();
   const todaySchedules = schedules.filter((s) => toDateOnly(s.date) === today && s.status !== "cancelled");

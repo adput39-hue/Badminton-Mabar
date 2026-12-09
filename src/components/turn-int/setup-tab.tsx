@@ -6,6 +6,7 @@ import { useToast } from "@/components/toast";
 import { Plus, Pencil, Trash2, Save, RefreshCw, Grid3X3, Check } from "lucide-react";
 import type { TurnIntTabProps } from "./types";
 import { todayDateOnly } from "@/lib/utils";
+import { LoadingOverlay } from "@/components/turn-int/loading-overlay";
 
 function parseClassQuotas(json: string | undefined | null): Record<string, number> {
   try {
@@ -22,7 +23,7 @@ function parseClassQuotas(json: string | undefined | null): Record<string, numbe
   return { D: 2, E: 2, F: 3, G: 3 };
 }
 
-export function SetupTab({ detail, reload, onDeleted }: TurnIntTabProps & { onDeleted: () => void }) {
+export function SetupTab({ detail, reload, patchDetail, onDeleted }: TurnIntTabProps & { onDeleted: () => void }) {
   const { toast } = useToast();
   const { tournament, teams } = detail;
   const [settings, setSettings] = useState({
@@ -46,6 +47,7 @@ export function SetupTab({ detail, reload, onDeleted }: TurnIntTabProps & { onDe
   const [editTeamId, setEditTeamId] = useState<string | null>(null);
   const [editName, setEditName] = useState("");
   const [saving, setSaving] = useState(false);
+  const [busyText, setBusyText] = useState<string | null>(null);
 
   useEffect(() => {
     setSettings({
@@ -78,14 +80,16 @@ export function SetupTab({ detail, reload, onDeleted }: TurnIntTabProps & { onDe
   }
 
   async function saveSettings() {
+    if (saving || busyText) return;
     setSaving(true);
     try {
-      await apiFetch(`/api/internal/${tournament.id}`, {
+      const updated = await apiFetch<typeof tournament>(`/api/internal/${tournament.id}`, {
         method: "PUT",
         body: JSON.stringify(settings),
       });
       toast("success", "Pengaturan turnamen disimpan");
-      await reload();
+      if (patchDetail) patchDetail((d) => ({ ...d, tournament: updated }));
+      else await reload();
     } catch (e) {
       toast("error", "Gagal menyimpan: " + (e as Error).message);
     } finally {
@@ -94,7 +98,8 @@ export function SetupTab({ detail, reload, onDeleted }: TurnIntTabProps & { onDe
   }
 
   async function addTeam() {
-    if (!teamName.trim()) return;
+    if (!teamName.trim() || busyText) return;
+    setBusyText("Menambah tim...");
     try {
       await apiFetch(`/api/internal/${tournament.id}/teams`, {
         method: "POST",
@@ -105,10 +110,14 @@ export function SetupTab({ detail, reload, onDeleted }: TurnIntTabProps & { onDe
       await reload();
     } catch (e) {
       toast("error", "Gagal menambah tim: " + (e as Error).message);
+    } finally {
+      setBusyText(null);
     }
   }
 
   async function saveTeam(id: string) {
+    if (busyText) return;
+    setBusyText("Menyimpan tim...");
     try {
       await apiFetch(`/api/internal/${tournament.id}/teams/${id}`, {
         method: "PUT",
@@ -118,22 +127,30 @@ export function SetupTab({ detail, reload, onDeleted }: TurnIntTabProps & { onDe
       await reload();
     } catch (e) {
       toast("error", "Gagal mengubah tim: " + (e as Error).message);
+    } finally {
+      setBusyText(null);
     }
   }
 
   async function deleteTeam(id: string, name: string) {
+    if (busyText) return;
     if (!window.confirm(`Hapus tim ${name}?`)) return;
+    setBusyText("Menghapus tim...");
     try {
       await apiFetch(`/api/internal/${tournament.id}/teams/${id}`, { method: "DELETE" });
       toast("success", "Tim dihapus");
       await reload();
     } catch (e) {
       toast("error", "Gagal menghapus tim: " + (e as Error).message);
+    } finally {
+      setBusyText(null);
     }
   }
 
   async function generateSlots() {
+    if (busyText) return;
     if (!window.confirm("Generate jadwal acak (tim + kategori) sekarang? Pertandingan yang sudah terisi pemain/skor akan ditimpa.")) return;
+    setBusyText("Membuat jadwal acak...");
     try {
       const res = await apiFetch<{ created: number; rounds: number }>(`/api/internal/${tournament.id}/generate`, {
         method: "POST",
@@ -143,10 +160,14 @@ export function SetupTab({ detail, reload, onDeleted }: TurnIntTabProps & { onDe
       await reload();
     } catch (e) {
       toast("error", "Gagal membuat jadwal: " + (e as Error).message);
+    } finally {
+      setBusyText(null);
     }
   }
 
   async function recalculate() {
+    if (busyText) return;
+    setBusyText("Menghitung ulang status...");
     try {
       const res = await apiFetch<{ updated: number }>(`/api/internal/${tournament.id}/recalculate`, {
         method: "POST",
@@ -156,22 +177,29 @@ export function SetupTab({ detail, reload, onDeleted }: TurnIntTabProps & { onDe
       await reload();
     } catch (e) {
       toast("error", "Gagal menghitung ulang: " + (e as Error).message);
+    } finally {
+      setBusyText(null);
     }
   }
 
   async function deleteEvent() {
+    if (busyText) return;
     if (!window.confirm(`Hapus seluruh turnamen "${tournament.name}" beserta datanya?`)) return;
+    setBusyText("Menghapus turnamen...");
     try {
       await apiFetch(`/api/internal/${tournament.id}`, { method: "DELETE" });
       toast("success", "Turnamen dihapus");
       onDeleted();
     } catch (e) {
       toast("error", "Gagal menghapus turnamen: " + (e as Error).message);
+    } finally {
+      setBusyText(null);
     }
   }
 
   return (
     <div className="grid gap-5 lg:grid-cols-2">
+      <LoadingOverlay show={saving || busyText !== null} text={busyText ?? "Menyimpan pengaturan..."} />
       <section className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
         <h2 className="mb-4 text-lg font-semibold">Pengaturan Turnamen</h2>
         <div className="grid gap-3 sm:grid-cols-2">
@@ -304,26 +332,29 @@ export function SetupTab({ detail, reload, onDeleted }: TurnIntTabProps & { onDe
         <div className="mt-4 flex flex-wrap gap-2">
           <button
             onClick={saveSettings}
-            disabled={saving}
+            disabled={saving || busyText !== null}
             className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--color-primary-hover)] disabled:opacity-50"
           >
             <Save className="h-4 w-4" /> Simpan
           </button>
           <button
             onClick={generateSlots}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium hover:bg-gray-50"
+            disabled={busyText !== null}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium hover:bg-gray-50 disabled:opacity-50"
           >
             <Grid3X3 className="h-4 w-4" /> Generate jadwal acak
           </button>
           <button
             onClick={recalculate}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium hover:bg-gray-50"
+            disabled={busyText !== null}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium hover:bg-gray-50 disabled:opacity-50"
           >
             <RefreshCw className="h-4 w-4" /> Hitung ulang status
           </button>
           <button
             onClick={deleteEvent}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 px-4 py-2 text-sm font-medium text-red-600 hover:bg-red-50"
+            disabled={busyText !== null}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 px-4 py-2 text-sm font-medium text-red-600 hover:bg-red-50 disabled:opacity-50"
           >
             <Trash2 className="h-4 w-4" /> Hapus turnamen
           </button>
@@ -342,7 +373,8 @@ export function SetupTab({ detail, reload, onDeleted }: TurnIntTabProps & { onDe
           />
           <button
             onClick={addTeam}
-            className="inline-flex items-center gap-1 rounded-lg bg-[var(--color-primary)] px-3 py-2 text-sm font-semibold text-white"
+            disabled={busyText !== null}
+            className="inline-flex items-center gap-1 rounded-lg bg-[var(--color-primary)] px-3 py-2 text-sm font-semibold text-white disabled:opacity-50"
           >
             <Plus className="h-4 w-4" /> Tambah
           </button>
@@ -362,7 +394,7 @@ export function SetupTab({ detail, reload, onDeleted }: TurnIntTabProps & { onDe
                 <span className="flex-1 text-sm font-medium">{team.name}</span>
               )}
               {editTeamId === team.id ? (
-                <button onClick={() => saveTeam(team.id)} className="rounded p-1.5 text-green-600 hover:bg-green-50">
+                <button onClick={() => saveTeam(team.id)} disabled={busyText !== null} className="rounded p-1.5 text-green-600 hover:bg-green-50 disabled:opacity-50">
                   <Check className="h-4 w-4" />
                 </button>
               ) : (
@@ -373,7 +405,7 @@ export function SetupTab({ detail, reload, onDeleted }: TurnIntTabProps & { onDe
                   <Pencil className="h-4 w-4" />
                 </button>
               )}
-              <button onClick={() => deleteTeam(team.id, team.name)} className="rounded p-1.5 text-red-500 hover:bg-red-50">
+              <button onClick={() => deleteTeam(team.id, team.name)} disabled={busyText !== null} className="rounded p-1.5 text-red-500 hover:bg-red-50 disabled:opacity-50">
                 <Trash2 className="h-4 w-4" />
               </button>
             </div>

@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { apiFetch } from "@/lib/api-store";
 import { useToast } from "@/components/toast";
+import { LoadingOverlay } from "@/components/turn-int/loading-overlay";
 import type { ApiInternalMatch, ApiInternalPlayer, ApiInternalTeam } from "@/lib/api-types";
 import type { TurnIntTabProps } from "./types";
 import { Plus, Save, Trash2, Grid3X3, AlertCircle, CheckCircle, Sparkles } from "lucide-react";
@@ -30,7 +31,7 @@ function statusClass(status: string) {
 }
 
 function MatchRow({
-  match, tournamentId, teams, players, targetScore, reload, playedCounts, sameRoundPlayerIds, number, categories,
+  match, tournamentId, teams, players, targetScore, reload, playedCounts, sameRoundPlayerIds, number, categories, patchDetail,
 }: {
   match: ApiInternalMatch;
   tournamentId: string;
@@ -42,6 +43,7 @@ function MatchRow({
   sameRoundPlayerIds: ReadonlySet<string>;
   number: number;
   categories: string[];
+  patchDetail?: TurnIntTabProps["patchDetail"];
 }) {
   const { toast } = useToast();
   const [form, setForm] = useState({
@@ -105,12 +107,16 @@ function MatchRow({
   async function save() {
     setSaving(true);
     try {
-      await apiFetch(`/api/internal/${tournamentId}/matches/${match.id}`, {
+      const updated = await apiFetch<ApiInternalMatch>(`/api/internal/${tournamentId}/matches/${match.id}`, {
         method: "PUT",
         body: JSON.stringify(form),
       });
       toast("success", "Pertandingan disimpan");
-      await reload();
+      if (patchDetail) {
+        patchDetail((d) => ({ ...d, matches: d.matches.map((m) => (m.id === updated.id ? updated : m)) }));
+      } else {
+        await reload();
+      }
     } catch (e) {
       toast("error", "Gagal menyimpan: " + (e as Error).message);
     } finally {
@@ -133,6 +139,7 @@ function MatchRow({
 
   return (
     <div className="rounded-xl border border-gray-200 bg-white p-3">
+      <LoadingOverlay show={saving} text="Menyimpan pertandingan..." />
       <div className="mb-2 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 text-xs font-semibold text-gray-500">
           <span className="w-7 shrink-0 text-center text-sm font-bold text-gray-700">{number}</span>
@@ -232,10 +239,11 @@ function MatchRow({
   );
 }
 
-export function MatchesTab({ detail, reload }: TurnIntTabProps) {
+export function MatchesTab({ detail, reload, patchDetail }: TurnIntTabProps) {
   const { toast } = useToast();
   const { tournament, teams, players, matches } = detail;
   const [filterRound, setFilterRound] = useState("all");
+  const [busyText, setBusyText] = useState<string | null>(null);
 
   const rounds = useMemo(() => [...new Set(matches.map((m) => m.round))].sort((a, b) => a - b), [matches]);
   const visible = filterRound === "all" ? matches : matches.filter((m) => m.round === Number(filterRound));
@@ -254,6 +262,8 @@ export function MatchesTab({ detail, reload }: TurnIntTabProps) {
   }, [matches]);
 
   async function addMatch() {
+    if (busyText) return;
+    setBusyText("Menambah match...");
     const last = matches.reduce((acc, m) => ({ round: Math.max(acc.round, m.round), court: Math.max(acc.court, m.court) }), { round: 0, court: 0 });
     const round = last.court >= tournament.courtCount ? last.round + 1 : last.round || 1;
     const court = last.court >= tournament.courtCount ? 1 : (last.court || 0) + 1;
@@ -265,11 +275,15 @@ export function MatchesTab({ detail, reload }: TurnIntTabProps) {
       await reload();
     } catch (e) {
       toast("error", "Gagal menambah match: " + (e as Error).message);
+    } finally {
+      setBusyText(null);
     }
   }
 
   async function generate() {
+    if (busyText) return;
     if (!window.confirm("Generate jadwal acak (tim + kategori) sekarang? Pertandingan yang sudah terisi pemain/skor akan ditimpa.")) return;
+    setBusyText("Membuat jadwal acak...");
     try {
       const res = await apiFetch<{ created: number; rounds: number }>(`/api/internal/${tournament.id}/generate`, {
         method: "POST", body: JSON.stringify({ force: true }),
@@ -278,15 +292,18 @@ export function MatchesTab({ detail, reload }: TurnIntTabProps) {
       await reload();
     } catch (e) {
       toast("error", "Gagal generate: " + (e as Error).message);
+    } finally {
+      setBusyText(null);
     }
   }
 
   async function autoFillPlayers() {
-    if (!matches.length) return;
+    if (busyText || !matches.length) return;
     const ok = window.confirm(
       "Isi pemain otomatis untuk slot yang masih kosong?\n\nPemain dipilih paling jarang main (seimbang), tidak dobel dalam satu ronde, sesuai tim & class kategorinya. Pilihan manual dan skor tidak diubah."
     );
     if (!ok) return;
+    setBusyText("Mengisi pemain otomatis...");
     try {
       const res = await apiFetch<{ filledSlots: number; filledMatches: number; unfilledSlots: number }>(
         `/api/internal/${tournament.id}/matches/auto-fill-players`,
@@ -300,15 +317,18 @@ export function MatchesTab({ detail, reload }: TurnIntTabProps) {
       await reload();
     } catch (e) {
       toast("error", "Gagal mengisi pemain otomatis: " + (e as Error).message);
+    } finally {
+      setBusyText(null);
     }
   }
 
   async function deleteAllMatches() {
-    if (!matches.length) return;
+    if (busyText || !matches.length) return;
     const ok = window.confirm(
       `Hapus semua ${matches.length} pertandingan di turnamen ini?\n\nTindakan ini tidak bisa dibatalkan. Pemain dan tim tidak ikut terhapus.`
     );
     if (!ok) return;
+    setBusyText("Menghapus semua pertandingan...");
     try {
       const res = await apiFetch<{ deleted: number }>(`/api/internal/${tournament.id}/matches/delete-all`, {
         method: "POST", body: JSON.stringify({ confirm: true }),
@@ -317,11 +337,14 @@ export function MatchesTab({ detail, reload }: TurnIntTabProps) {
       await reload();
     } catch (e) {
       toast("error", "Gagal menghapus semua: " + (e as Error).message);
+    } finally {
+      setBusyText(null);
     }
   }
 
   return (
     <section className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
+      <LoadingOverlay show={busyText !== null} text={busyText ?? ""} />
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-lg font-semibold">Input Pertandingan</h2>
@@ -332,22 +355,22 @@ export function MatchesTab({ detail, reload }: TurnIntTabProps) {
             <option value="all">Semua ronde</option>
             {rounds.map((r) => <option key={r} value={r}>Ronde {r}</option>)}
           </select>
-          <button onClick={generate} className="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 px-3 py-2 text-sm hover:bg-gray-50">
+          <button onClick={generate} disabled={busyText !== null} className="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 px-3 py-2 text-sm hover:bg-gray-50 disabled:opacity-50">
             <Grid3X3 className="h-4 w-4" /> Generate jadwal acak
           </button>
           <button
             onClick={autoFillPlayers}
-            disabled={matches.length === 0}
+            disabled={matches.length === 0 || busyText !== null}
             className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Sparkles className="h-4 w-4" /> Isi Pemain Otomatis
           </button>
-          <button onClick={addMatch} className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-2 text-sm font-semibold text-white">
+          <button onClick={addMatch} disabled={busyText !== null} className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">
             <Plus className="h-4 w-4" /> Tambah match
           </button>
           <button
             onClick={deleteAllMatches}
-            disabled={matches.length === 0}
+            disabled={matches.length === 0 || busyText !== null}
             className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 px-3 py-2 text-sm font-medium text-red-600 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Trash2 className="h-4 w-4" /> Hapus semua
@@ -374,6 +397,7 @@ export function MatchesTab({ detail, reload }: TurnIntTabProps) {
               sameRoundPlayerIds={sameRoundPlayerIds}
               number={matchNumbers.get(match.id) || 0}
               categories={categories}
+              patchDetail={patchDetail}
             />
           );
         })}

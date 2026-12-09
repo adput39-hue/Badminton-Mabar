@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useMemo } from "react";
-import { useApi } from "@/lib/api-store";
+import { useControlData, useApi } from "@/lib/api-store";
 import type { ApiMember, ApiAttendance, ApiMatchHistory, ApiMatch, ApiSchedule, ApiLabaRugi } from "@/lib/api-types";
 import { BarChart3, Users, Trophy, Target, Calendar, TrendingUp, TrendingDown, DollarSign, Monitor } from "lucide-react";
 
@@ -37,18 +37,19 @@ function Bar({ value, max, label, color }: { value: number; max: number; label: 
 
 export default function StatistikPage() {
   const [tab, setTab] = useState("members");
-  const { items: members } = useApi<ApiMember>("members");
-  const { items: attendances } = useApi<ApiAttendance>("attendances");
+  const controlData = useControlData(0);
+  const members = controlData.members;
+  const attendances = controlData.attendances;
+  const matches = controlData.matches;
+  const schedules = controlData.schedules;
   const { items: matchHistories } = useApi<ApiMatchHistory>("match-history");
-  const { items: matches } = useApi<ApiMatch>("matches");
-  const { items: schedules } = useApi<ApiSchedule>("schedules");
   const { items: labaRugis } = useApi<ApiLabaRugi>("laba-rugi");
 
   const activeMembers = useMemo(() => members.filter((m) => m.isActive), [members]);
 
   const memberAttendance = useMemo(() => {
     const counts: Record<string, number> = {};
-    attendances.filter((a) => a.status === "hadir").forEach((a) => { counts[a.memberId] = (counts[a.memberId] || 0) + 1; });
+    attendances.filter((a) => a.status === "hadir").forEach((a) => { if (a.memberId) counts[a.memberId] = (counts[a.memberId] || 0) + 1; });
     return Object.entries(counts)
       .map(([memberId, count]) => ({ memberId, count, member: activeMembers.find((m) => m.id === memberId) }))
       .filter((x) => x.member)

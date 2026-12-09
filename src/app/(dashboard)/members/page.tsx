@@ -7,6 +7,7 @@ import type { ApiMember as Member, ApiAttendance, ApiMatch, ApiMatchHistory } fr
 import { Plus, Pencil, Trash2, X, Search, UserCheck, UserX, Camera, MapPin, Venus, Mars, FileSpreadsheet, Upload, Users as UsersIcon } from "lucide-react";
 import { toTitleCase, todayDateOnly } from "@/lib/utils";
 import { LoadingSpinner } from "@/components/loading-spinner";
+import { LoadingOverlay } from "@/components/loading-overlay";
 import { compressImage } from "@/lib/compress-image";
 import { getClientPbId } from "@/lib/tenant";
 
@@ -37,7 +38,7 @@ export default function MembersPage() {
 
   const usedMemberIds = useMemo(() => {
     const ids = new Set<string>();
-    attendances.forEach((a) => ids.add(a.memberId));
+    attendances.forEach((a) => { if (a.memberId) ids.add(a.memberId); });
     matches.forEach((m) => {
       if (m.team1Player1Id) ids.add(m.team1Player1Id);
       if (m.team1Player2Id) ids.add(m.team1Player2Id);
@@ -203,6 +204,7 @@ export default function MembersPage() {
 
   return (
     <div className="mx-auto max-w-6xl">
+      <LoadingOverlay show={importing} text="Mengimpor anggota..." />
       <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Anggota</h1>

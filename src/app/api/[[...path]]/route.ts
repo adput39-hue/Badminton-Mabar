@@ -65,6 +65,7 @@ async function membersPost(request: Request) {
         photo: body.photo || null,
         address: body.address || null,
         class: body.class,
+        gender: normalizeGender(body.gender),
         type: body.type || "1",
         memberType: body.memberType || "member",
         isActive: body.isActive ?? true,
@@ -1089,12 +1090,22 @@ async function attendancesGet(request: Request) {
 async function attendancesPost(request: Request) {
   const body = await request.json();
   try {
-    if (!body.scheduleId || !body.memberId) {
-      return NextResponse.json({ error: "scheduleId dan memberId wajib diisi" }, { status: 400 });
+    const memberId = body.memberId || null;
+    const internalPlayerId = body.internalPlayerId || null;
+    if (!body.scheduleId || (!memberId && !internalPlayerId)) {
+      return NextResponse.json({ error: "scheduleId dan memberId/internalPlayerId wajib diisi" }, { status: 400 });
     }
-    const existing = await prisma.attendance.findUnique({
-      where: { scheduleId_memberId: { scheduleId: body.scheduleId, memberId: body.memberId } },
-    });
+    if (internalPlayerId) {
+      const player = await prisma.internalPlayer.findUnique({ where: { id: internalPlayerId } });
+      if (!player) return NextResponse.json({ error: "Pemain Turn Int tidak ditemukan" }, { status: 400 });
+    }
+    const existing = memberId
+      ? await prisma.attendance.findUnique({
+          where: { scheduleId_memberId: { scheduleId: body.scheduleId, memberId } },
+        })
+      : await prisma.attendance.findUnique({
+          where: { scheduleId_internalPlayerId: { scheduleId: body.scheduleId, internalPlayerId: internalPlayerId as string } },
+        });
     if (existing) {
       const attendance = await prisma.attendance.update({
         where: { id: existing.id },
@@ -1108,7 +1119,8 @@ async function attendancesPost(request: Request) {
     const attendance = await prisma.attendance.create({
       data: {
         scheduleId: body.scheduleId,
-        memberId: body.memberId,
+        memberId,
+        internalPlayerId,
         status: body.status || "hadir",
         confirmedAt: body.confirmedAt ? new Date(body.confirmedAt) : new Date(),
       },
@@ -1135,42 +1147,64 @@ async function attendanceDelete(_request: Request, { params }: P<{ id: string }>
 
 async function attendancesBatchPost(request: Request) {
   const body = await request.json();
-  const { scheduleId, attendances } = body as { scheduleId: string; attendances: { memberId: string; status: string }[] };
+  const { scheduleId, attendances } = body as {
+    scheduleId: string;
+    attendances: { memberId?: string | null; internalPlayerId?: string | null; status: string }[];
+  };
   if (!scheduleId || !Array.isArray(attendances)) {
     return NextResponse.json({ error: "scheduleId and attendances array required" }, { status: 400 });
   }
+  const valid = attendances.filter((a) => a.memberId || a.internalPlayerId);
   const result = await prisma.$transaction(async (tx) => {
     await tx.attendance.deleteMany({ where: { scheduleId } });
-    const created = await Promise.all(
-      attendances.map((a) =>
-        tx.attendance.create({
-          data: { scheduleId, memberId: a.memberId, status: a.status, confirmedAt: new Date() },
-        })
-      )
-    );
-    return created;
+    if (valid.length) {
+      await tx.attendance.createMany({
+        data: valid.map((a) => ({
+          scheduleId,
+          memberId: a.memberId || null,
+          internalPlayerId: a.internalPlayerId || null,
+          status: a.status || "undangan",
+          confirmedAt: new Date(),
+        })),
+      });
+    }
+    return tx.attendance.findMany({ where: { scheduleId }, orderBy: { createdAt: "asc" } });
   });
   return NextResponse.json(result, { status: 201 });
 }
 
 async function attendancesBatchUpsertPost(request: Request) {
   const body = await request.json();
-  const { scheduleId, attendances } = body as { scheduleId: string; attendances: { memberId: string; status: string }[] };
+  const { scheduleId, attendances } = body as {
+    scheduleId: string;
+    attendances: { memberId?: string | null; internalPlayerId?: string | null; status: string }[];
+  };
   if (!scheduleId || !Array.isArray(attendances)) {
     return NextResponse.json({ error: "scheduleId and attendances array required" }, { status: 400 });
   }
   const result = await prisma.$transaction(async (tx) => {
     const out: unknown[] = [];
     for (const a of attendances) {
-      const existing = await tx.attendance.findUnique({
-        where: { scheduleId_memberId: { scheduleId, memberId: a.memberId } },
-      });
+      if (!a.memberId && !a.internalPlayerId) continue;
+      const existing = a.memberId
+        ? await tx.attendance.findUnique({
+            where: { scheduleId_memberId: { scheduleId, memberId: a.memberId } },
+          })
+        : await tx.attendance.findUnique({
+            where: { scheduleId_internalPlayerId: { scheduleId, internalPlayerId: a.internalPlayerId as string } },
+          });
       if (existing) {
         out.push(await tx.attendance.update({ where: { id: existing.id }, data: { status: a.status } }));
       } else {
         out.push(
           await tx.attendance.create({
-            data: { scheduleId, memberId: a.memberId, status: a.status, confirmedAt: new Date() },
+            data: {
+              scheduleId,
+              memberId: a.memberId || null,
+              internalPlayerId: a.internalPlayerId || null,
+              status: a.status,
+              confirmedAt: new Date(),
+            },
           })
         );
       }
@@ -2312,18 +2346,19 @@ async function waSendPost(request: Request) {
         include: { member: true },
       });
 
+      // Peserta Turn Int (internalPlayerId) tidak punya nomor WA — dilewati.
+      const memberAtts = attendances.filter(
+        (a): a is typeof a & { member: NonNullable<typeof a.member> } => Boolean(a.member) && inPb(a.member!)
+      );
       if (type === "reminder") {
-        targets = attendances
-          .filter((a) => inPb(a.member))
-          .map((a) => ({
-            member: a.member,
-            htmRate: waIsInsidentil(a.member) ? (schedule.htmInsidentil ?? schedule.htm ?? 0) : (schedule.htm ?? 0),
-          }));
+        targets = memberAtts.map((a) => ({
+          member: a.member,
+          htmRate: waIsInsidentil(a.member) ? (schedule.htmInsidentil ?? schedule.htm ?? 0) : (schedule.htm ?? 0),
+        }));
       } else {
         const paidIds = waGetPaidMembers(schedule);
-        targets = attendances
-          .filter((a) => inPb(a.member))
-          .filter((a) => !paidIds.includes(a.memberId))
+        targets = memberAtts
+          .filter((a) => !a.memberId || !paidIds.includes(a.memberId))
           .map((a) => ({
             member: a.member,
             htmRate: waIsInsidentil(a.member) ? (schedule.htmInsidentil ?? schedule.htm ?? 0) : (schedule.htm ?? 0),
@@ -2491,6 +2526,9 @@ async function dispatch(request: Request, path: string[], method: string): Promi
     if (!b) {
       if (method === "GET") return internalApi.internalList(request);
       if (method === "POST") return internalApi.internalCreate(request);
+    } else if (b === "players" && !c) {
+      if (method === "GET") return internalApi.internalPlayersAll(request);
+      if (method === "POST") return internalApi.internalPlayerCreateForPb(request);
     } else if (!c) {
       if (method === "GET") return internalApi.internalDetail(request, one);
       if (method === "PUT") return internalApi.internalUpdate(request, one);

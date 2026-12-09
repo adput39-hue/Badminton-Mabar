@@ -1,13 +1,13 @@
 "use client";
 
-import { useState, useMemo } from "react";
-import { useApi } from "@/lib/api-store";
-import type { ApiSchedule, ApiAttendance, ApiMember, ApiKasMutasi, ApiMatch } from "@/lib/api-types";
+import { useState, useMemo, useEffect } from "react";
+import { useControlData, useApi, apiFetch } from "@/lib/api-store";
+import type { ApiSchedule, ApiAttendance, ApiMember, ApiKasMutasi, ApiMatch, ApiInternalPlayer } from "@/lib/api-types";
 import { Wallet, Pencil, X, Check, Save, Search, DollarSign, Lock, Loader2, MessageCircle } from "lucide-react";
 import { getClientPbId } from "@/lib/tenant";
 import { LoadingSpinner } from "@/components/loading-spinner";
 import { useToast } from "@/components/toast";
-import { getHtmRate } from "@/lib/htm-rate";
+import { getHtmRate, getHtmRateForAttendance } from "@/lib/htm-rate";
 
 function getPaidMembers(schedule: ApiSchedule): string[] {
   if (!schedule.notes) return [];
@@ -42,11 +42,27 @@ function toggleHtmLocked(schedule: ApiSchedule): string {
 
 export default function BayarHtmPage() {
   const { toast } = useToast();
-  const { items: schedules, update: updateSchedule, loaded: schedulesLoaded } = useApi<ApiSchedule>("schedules");
-  const { items: attendances, loaded: attendancesLoaded } = useApi<ApiAttendance>("attendances");
-  const { items: members, loaded: membersLoaded } = useApi<ApiMember>("members");
+  const controlData = useControlData(0);
+  const schedules = controlData.schedules;
+  const attendances = controlData.attendances;
+  const members = controlData.members;
+  const matches = controlData.matches;
+  const schedulesLoaded = controlData.loaded;
+  const attendancesLoaded = controlData.loaded;
+  const membersLoaded = controlData.loaded;
+  const matchesLoaded = controlData.loaded;
   const { items: mutasis, loaded: mutasisLoaded } = useApi<ApiKasMutasi>("kas-mutasi");
-  const { items: matches, loaded: matchesLoaded } = useApi<ApiMatch>("matches");
+  const pbId = typeof window !== "undefined" ? (JSON.parse(localStorage.getItem("user") || "{}").pbId || "") : "";
+  const updateSchedule = async (id: string, data: Record<string, unknown>) => {
+    return apiFetch(`/api/schedules/${id}`, { method: "PUT", body: JSON.stringify(data), headers: { "Content-Type": "application/json", "x-pb-id": pbId } });
+  };
+
+  const [internalPlayers, setInternalPlayers] = useState<ApiInternalPlayer[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    apiFetch<ApiInternalPlayer[]>("/api/internal/players").then((d) => { if (!cancelled) setInternalPlayers(d); }).catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
 
   const [expandId, setExpandId] = useState<string | null>(null);
   const [paidState, setPaidState] = useState<Record<string, string[]>>({});
@@ -72,6 +88,16 @@ export default function BayarHtmPage() {
       return mAtts.some((a) => schedules.find((s) => s.id === a.scheduleId && ((s.htm && s.htm > 0) || (s.htmInsidentil && s.htmInsidentil > 0))));
     });
     return fallback.slice(0, 20);
+  }
+
+  // Peserta dari pemain Turn Int (manual) — HTM insidentil, kunci bayar "ip:<id>".
+  function getParticipantInternalPlayers(scheduleId: string): ApiInternalPlayer[] {
+    const ids = new Set(
+      attendances
+        .filter((a) => a.scheduleId === scheduleId && (a.status === "hadir" || a.status === "undangan") && a.internalPlayerId)
+        .map((a) => a.internalPlayerId as string)
+    );
+    return internalPlayers.filter((p) => ids.has(p.id));
   }
 
   function getPlayerCockCost(scheduleId: string, memberId: string): { totalCocks: number; cost: number } {
@@ -100,7 +126,8 @@ export default function BayarHtmPage() {
     if (!s) return;
     const current = paidState[scheduleId] || getPaidMembers(s);
     const peserta = getParticipantMembers(scheduleId);
-    const allIds = [...new Set([...current, ...peserta.map((m) => m.id)])];
+    const pesertaIp = getParticipantInternalPlayers(scheduleId);
+    const allIds = [...new Set([...current, ...peserta.map((m) => m.id), ...pesertaIp.map((p) => `ip:${p.id}`)])];
     setPaidState((prev) => ({ ...prev, [scheduleId]: allIds }));
   }
 
@@ -118,6 +145,28 @@ export default function BayarHtmPage() {
       const existingMutasis = mutasis.filter((m) => m.reference === scheduleId && m.description?.startsWith("Bayar HTM"));
 
       for (const memberId of paidIds) {
+        // Peserta Turn Int (manual): kunci "ip:<internalPlayerId>", tarif insidentil, kas tanpa member.
+        if (memberId.startsWith("ip:")) {
+          const ip = internalPlayers.find((p) => p.id === memberId.slice(3));
+          const ipName = ip?.name || "?";
+          const rate = getHtmRateForAttendance(s, { internalPlayerId: memberId.slice(3) }, null);
+          const desc = `Bayar HTM - ${ipName} - ${s.sparingOpponent ? `Sparing vs ${s.sparingOpponent}` : s.title}`;
+          const existingIp = existingMutasis.find((m) => m.description?.startsWith(`Bayar HTM - ${ipName} -`));
+          if (existingIp) {
+            await fetch("/api/kas-mutasi/" + existingIp.id, {
+              method: "PUT",
+              headers: { "Content-Type": "application/json", "x-pb-id": pbId || "" },
+              body: JSON.stringify({ amount: rate, description: desc, void: 0 }),
+            });
+          } else {
+            await fetch("/api/kas-mutasi", {
+              method: "POST",
+              headers: { "Content-Type": "application/json", "x-pb-id": pbId || "" },
+              body: JSON.stringify({ type: "masuk", amount: rate, description: desc, reference: scheduleId, scheduleId, memberId: null, tanggal: new Date().toISOString() }),
+            });
+          }
+          continue;
+        }
         const member = members.find((m) => m.id === memberId);
         if (!member) continue;
         const cock = getPlayerCockCost(scheduleId, memberId);
@@ -142,7 +191,9 @@ export default function BayarHtmPage() {
 
       const removedIds = oldPaidIds.filter((id) => !paidIds.includes(id));
       for (const memberId of removedIds) {
-        const existing = existingMutasis.find((m) => m.memberId === memberId);
+        const existing = memberId.startsWith("ip:")
+          ? (() => { const ipName = internalPlayers.find((p) => p.id === memberId.slice(3))?.name || "?"; return existingMutasis.find((m) => m.description?.startsWith(`Bayar HTM - ${ipName} -`)); })()
+          : existingMutasis.find((m) => m.memberId === memberId);
         if (existing) {
           await fetch("/api/kas-mutasi/" + existing.id, {
             method: "PUT",
@@ -239,9 +290,14 @@ export default function BayarHtmPage() {
           {filtered.map((s) => {
             const paidIds = getPaidMembers(s);
             const peserta = getParticipantMembers(s.id);
+            const pesertaIp = getParticipantInternalPlayers(s.id);
+            const pesertaAll = [
+              ...peserta.map((m) => ({ key: m.id, name: m.name, cls: m.class, badge: m.memberType === "insidentil" ? "Insidentil" : null, rate: getHtmRate(s, m), cock: getPlayerCockCost(s.id, m.id) })),
+              ...pesertaIp.map((p) => ({ key: `ip:${p.id}`, name: p.name, cls: p.class, badge: "Insidentil" as string | null, rate: getHtmRateForAttendance(s, { internalPlayerId: p.id }, null), cock: { totalCocks: 0, cost: 0 } })),
+            ].sort((a, b) => a.name.localeCompare(b.name));
             const paid = paidState[s.id] || paidIds;
             const isOpen = expandId === s.id;
-            const pesertaPaid = paid.filter((id) => peserta.some((p) => p.id === id));
+            const pesertaPaid = paid.filter((id) => pesertaAll.some((p) => p.key === id));
             const isLocked = getHtmLocked(s);
 
             const allPlayerCocks = peserta.map((m) => getPlayerCockCost(s.id, m.id));
@@ -268,7 +324,7 @@ export default function BayarHtmPage() {
                   <div className="flex shrink-0 items-center gap-3">
                     <div className="text-right">
                       <p className="text-sm font-bold text-[var(--color-primary)]">{s.htmInsidentil ? `Member Rp${(s.htm||0).toLocaleString("id-ID")} / Insidentil Rp${s.htmInsidentil.toLocaleString("id-ID")}` : `Rp ${(s.htm||0).toLocaleString("id-ID")}/org`}</p>
-                      <p className="text-xs text-gray-400">{peserta.length} pemain &middot; {paidIds.length} bayar</p>
+                      <p className="text-xs text-gray-400">{pesertaAll.length} pemain &middot; {paidIds.length} bayar</p>
                     </div>
                     {isOpen ? (
                       <button onClick={() => setExpandId(null)} className="rounded-xl border border-gray-200 p-2.5 text-gray-400 hover:bg-gray-50"><X className="h-4 w-4" /></button>
@@ -300,38 +356,38 @@ export default function BayarHtmPage() {
                         <button onClick={() => checkAllUnpaid(s.id)} className="text-xs font-medium text-[var(--color-primary)] hover:underline">Centang Semua</button>
                       )}
                     </div>
-                    {peserta.length === 0 ? (
+                    {pesertaAll.length === 0 ? (
                       <p className="py-4 text-center text-sm text-gray-400">Belum ada peserta terdaftar</p>
                     ) : (
                       <div className="space-y-1">
-                        {peserta.filter((m) => !memberSearch || m.name.toLowerCase().includes(memberSearch.toLowerCase())).map((m) => isLocked ? (
-                          <div key={m.id} className="flex items-center gap-3 rounded-xl px-3 py-2.5">
-                            <div className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 ${paid.includes(m.id) ? "border-[var(--color-primary)] bg-[var(--color-primary)]" : "border-gray-300"}`}>
-                              {paid.includes(m.id) && <Check className="h-3.5 w-3.5 text-white" />}
+                        {pesertaAll.filter((m) => !memberSearch || m.name.toLowerCase().includes(memberSearch.toLowerCase())).map((m) => isLocked ? (
+                          <div key={m.key} className="flex items-center gap-3 rounded-xl px-3 py-2.5">
+                            <div className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 ${paid.includes(m.key) ? "border-[var(--color-primary)] bg-[var(--color-primary)]" : "border-gray-300"}`}>
+                              {paid.includes(m.key) && <Check className="h-3.5 w-3.5 text-white" />}
                             </div>
                             <span className="flex-1 text-sm font-medium text-gray-900">{m.name}</span>
-                            <span className="rounded-full bg-gray-100 px-2.5 py-0.5 text-[10px] font-bold text-gray-600">{m.class}</span>
-                            {m.memberType === "insidentil" && <span className="rounded-full bg-purple-100 px-2 py-0.5 text-[10px] font-bold text-purple-700">Insidentil</span>}
-                            <span className="text-xs text-gray-400">{getHtmRate(s, m).toLocaleString("id-ID")}{(getPlayerCockCost(s.id, m.id).cost > 0 ? ` + ${getPlayerCockCost(s.id, m.id).totalCocks}cock` : "")}</span>
-                            {paid.includes(m.id) && <span className="text-xs font-semibold text-[var(--color-primary)]">Lunas</span>}
+                            <span className="rounded-full bg-gray-100 px-2.5 py-0.5 text-[10px] font-bold text-gray-600">{m.cls}</span>
+                            {m.badge && <span className="rounded-full bg-purple-100 px-2 py-0.5 text-[10px] font-bold text-purple-700">{m.badge}</span>}
+                            <span className="text-xs text-gray-400">{m.rate.toLocaleString("id-ID")}{(m.cock.cost > 0 ? ` + ${m.cock.totalCocks}cock` : "")}</span>
+                            {paid.includes(m.key) && <span className="text-xs font-semibold text-[var(--color-primary)]">Lunas</span>}
                           </div>
                         ) : (
-                          <label key={m.id} onClick={() => togglePaid(s.id, m.id)} className="flex cursor-pointer items-center gap-3 rounded-xl px-3 py-2.5 transition-colors hover:bg-gray-50">
-                            <div className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 transition-all ${paid.includes(m.id) ? "border-[var(--color-primary)] bg-[var(--color-primary)]" : "border-gray-300"}`}>
-                              {paid.includes(m.id) && <Check className="h-3.5 w-3.5 text-white" />}
+                          <label key={m.key} onClick={() => togglePaid(s.id, m.key)} className="flex cursor-pointer items-center gap-3 rounded-xl px-3 py-2.5 transition-colors hover:bg-gray-50">
+                            <div className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 transition-all ${paid.includes(m.key) ? "border-[var(--color-primary)] bg-[var(--color-primary)]" : "border-gray-300"}`}>
+                              {paid.includes(m.key) && <Check className="h-3.5 w-3.5 text-white" />}
                             </div>
                             <span className="flex-1 text-sm font-medium text-gray-900">{m.name}</span>
-                            <span className="rounded-full bg-gray-100 px-2.5 py-0.5 text-[10px] font-bold text-gray-600">{m.class}</span>
-                            {m.memberType === "insidentil" && <span className="rounded-full bg-purple-100 px-2 py-0.5 text-[10px] font-bold text-purple-700">Insidentil</span>}
-                            <span className="text-xs text-gray-400">{getHtmRate(s, m).toLocaleString("id-ID")}{(getPlayerCockCost(s.id, m.id).cost > 0 ? ` + ${getPlayerCockCost(s.id, m.id).totalCocks}cock` : "")}</span>
-                            <span className="text-xs font-semibold text-[var(--color-primary)]">Rp{(getHtmRate(s, m) + getPlayerCockCost(s.id, m.id).cost).toLocaleString("id-ID")}</span>
+                            <span className="rounded-full bg-gray-100 px-2.5 py-0.5 text-[10px] font-bold text-gray-600">{m.cls}</span>
+                            {m.badge && <span className="rounded-full bg-purple-100 px-2 py-0.5 text-[10px] font-bold text-purple-700">{m.badge}</span>}
+                            <span className="text-xs text-gray-400">{m.rate.toLocaleString("id-ID")}{(m.cock.cost > 0 ? ` + ${m.cock.totalCocks}cock` : "")}</span>
+                            <span className="text-xs font-semibold text-[var(--color-primary)]">Rp{(m.rate + m.cock.cost).toLocaleString("id-ID")}</span>
                           </label>
                         ))}
                       </div>
                     )}
                     {!isLocked && (
                       <div className="mt-4 flex items-center justify-between border-t border-gray-100 pt-4">
-                        <p className="text-sm text-gray-500">{pesertaPaid.length} / {peserta.length} sudah bayar</p>
+                        <p className="text-sm text-gray-500">{pesertaPaid.length} / {pesertaAll.length} sudah bayar</p>
                         <div className="flex gap-2">
                           <button onClick={() => sendUnpaidReminder(s.id)} disabled={waSending !== null} className="inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-green-200 bg-green-50 px-3 py-2 text-sm font-medium text-green-700 transition-all hover:bg-green-100 disabled:opacity-50">
                             {waSending === s.id ? <><Loader2 className="h-3.5 w-3.5 animate-spin" /> Mengirim...</> : <><MessageCircle className="h-3.5 w-3.5 shrink-0" /> Kirim WA Belum Bayar</>}
