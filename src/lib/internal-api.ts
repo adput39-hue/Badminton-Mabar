@@ -663,29 +663,35 @@ export async function internalPlayersAutoAssign(request: Request, { params }: Ct
     }
 
     const unassigned = shuffle(players.filter((p) => !p.teamId));
-    let assigned = 0;
-    await prisma.$transaction(async (tx) => {
-      for (const p of unassigned) {
-        const needClass = (t: (typeof teams)[number]) => (quotas[p.class] ?? 0) - (counts.get(t.id)?.byClass.get(p.class) || 0);
-        const needGender = (t: (typeof teams)[number]) =>
-          (p.gender === "L" ? tournament.quotaMale : tournament.quotaFemale) - (counts.get(t.id)?.byGender.get(p.gender) || 0);
-        const candidates = shuffle(teams);
-        candidates.sort((a, b) =>
-          needClass(b) - needClass(a) ||
-          needGender(b) - needGender(a) ||
-          (counts.get(a.id)?.total || 0) - (counts.get(b.id)?.total || 0)
-        );
-        const chosen = candidates[0];
-        await tx.internalPlayer.update({ where: { id: p.id }, data: { teamId: chosen.id } });
-        const c = counts.get(chosen.id)!;
-        c.total++;
-        c.byClass.set(p.class, (c.byClass.get(p.class) || 0) + 1);
-        c.byGender.set(p.gender, (c.byGender.get(p.gender) || 0) + 1);
-        assigned++;
-      }
-    });
+    // Hitung pembagian di memori dulu, lalu tulis sekaligus per tim.
+    // Update satu per satu membuat transaksi melewati batas 5 detik saat
+    // pemainnya banyak (live: 40 pemain) dan memicu error 500.
+    const grouped = new Map<string, string[]>();
+    for (const p of unassigned) {
+      const needClass = (t: (typeof teams)[number]) => (quotas[p.class] ?? 0) - (counts.get(t.id)?.byClass.get(p.class) || 0);
+      const needGender = (t: (typeof teams)[number]) =>
+        (p.gender === "L" ? tournament.quotaMale : tournament.quotaFemale) - (counts.get(t.id)?.byGender.get(p.gender) || 0);
+      const candidates = shuffle(teams);
+      candidates.sort((a, b) =>
+        needClass(b) - needClass(a) ||
+        needGender(b) - needGender(a) ||
+        (counts.get(a.id)?.total || 0) - (counts.get(b.id)?.total || 0)
+      );
+      const chosen = candidates[0];
+      const ids = grouped.get(chosen.id) || [];
+      ids.push(p.id);
+      grouped.set(chosen.id, ids);
+      const c = counts.get(chosen.id)!;
+      c.total++;
+      c.byClass.set(p.class, (c.byClass.get(p.class) || 0) + 1);
+      c.byGender.set(p.gender, (c.byGender.get(p.gender) || 0) + 1);
+    }
+    const writes = [...grouped.entries()].map(([teamId, ids]) =>
+      prisma.internalPlayer.updateMany({ where: { id: { in: ids }, tournamentId: id }, data: { teamId } })
+    );
+    if (writes.length) await prisma.$transaction(writes);
 
-    return NextResponse.json({ assigned, totalUnassigned: unassigned.length });
+    return NextResponse.json({ assigned: unassigned.length, totalUnassigned: unassigned.length });
   } catch (error) {
     return err(String(error), 500);
   }
