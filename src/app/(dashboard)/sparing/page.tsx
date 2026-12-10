@@ -456,11 +456,18 @@ export default function SparingPage() {
   const sparingAtts = useMemo(() => attendances.filter((a) => a.scheduleId === selSparingId), [attendances, selSparingId]);
   const [selectedOurIds, setSelectedOurIds] = useState<string[]>([]);
 
+  // Inisialisasi sekali per sparing, setelah datanya termuat. Tanpa penjagaan ini,
+  // saat halaman dibuka ulang (terutama di live yang lambat) efek berjalan sebelum
+  // sparing/absensi tiba sehingga pemain tampil kosong dan pengaturan kembali default.
+  const initializedSparingRef = useRef<string | null>(null);
   useEffect(() => {
     if (!selSparingId) return;
+    if (initializedSparingRef.current === selSparingId) return;
+    const sched = sparings.find((s) => s.id === selSparingId);
+    if (!sched) return; // tunggu daftar sparing selesai dimuat
+    initializedSparingRef.current = selSparingId;
     setPendingNewMatches([]);
     setPendingCourt({});
-    const sched = sparings.find((s) => s.id === selSparingId);
     const atts = attendances.filter((a) => a.scheduleId === selSparingId);
     const ids = atts.filter((a) => a.status === "hadir").map((a) => a.memberId).filter((x): x is string => Boolean(x));
     setSelectedOurIds(ids);
@@ -494,7 +501,7 @@ export default function SparingPage() {
       setLokasi("");
       setHtm(sched?.htm ?? 0);
     }
-  }, [selSparingId]);
+  }, [selSparingId, sparings, attendances]);
 
   function toggleOurMember(memberId: string) {
     setSelectedOurIds((prev) => prev.includes(memberId) ? prev.filter((id) => id !== memberId) : [...prev, memberId]);
