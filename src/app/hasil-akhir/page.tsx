@@ -79,6 +79,19 @@ export default function HasilAkhirPage() {
     } catch {}
   }, []);
 
+  // Halaman publik: tanpa login, nama & logo PB diambil dari pbId di link.
+  useEffect(() => {
+    if (!pbId) return;
+    fetch(`/api/pbs/${encodeURIComponent(pbId)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((pb: { name?: string; logoUrl?: string } | null) => {
+        if (!pb) return;
+        if (pb.name) setPbName(pb.name);
+        if (pb.logoUrl) setPbLogo(pb.logoUrl);
+      })
+      .catch(() => {});
+  }, [pbId]);
+
   const selectedSparing = useMemo(() => schedules.find((s) => s.id === selSparingId), [schedules, selSparingId]);
   const savedSettings = useMemo(() => {
     if (!selectedSparing?.notes) return null;
@@ -87,8 +100,26 @@ export default function HasilAkhirPage() {
   const scheduleGameMode: string = savedSettings?.draftGames || savedSettings?.gameMode || "";
   const totalRounds: number = savedSettings?.totalRounds || 1;
 
+  // Nama lapangan mengikuti pengaturan di Draft (mis. Lap.3, Lap.4), bukan nomor urut.
+  const courtList = useMemo(() => {
+    const fromNotes = Array.isArray(savedSettings?.courts) ? savedSettings.courts : null;
+    if (fromNotes) return fromNotes as { name?: string }[];
+    try { return selectedSparing?.courts ? (JSON.parse(selectedSparing.courts) as { name?: string }[]) : []; } catch { return []; }
+  }, [savedSettings, selectedSparing]);
+  const courtLabel = (n: number | null | undefined) => {
+    if (n == null) return null;
+    const name = courtList[n - 1]?.name;
+    return name && name.startsWith("Lap") ? name : `Lap. ${name || n}`;
+  };
+
   const sparingMatches = useMemo(() =>
-    matches.filter((m) => m.scheduleId === selSparingId).sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()),
+    matches
+      .filter((m) => m.scheduleId === selSparingId)
+      .sort((a, b) =>
+        a.round - b.round ||
+        (a.courtNumber ?? 99) - (b.courtNumber ?? 99) ||
+        new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+      ),
   [matches, selSparingId]);
 
   function getName(id: string) { return members.find((m) => m.id === id)?.name || "—"; }
@@ -262,7 +293,7 @@ export default function HasilAkhirPage() {
                           <div className="mb-1.5 flex items-center justify-between">
                             <span className="flex items-center gap-1 text-[9px] font-bold text-gray-700 sm:text-[10px]">
                               {hasCourt ? (
-                                <span className={`rounded px-1 py-0.5 text-[8px] font-black text-white sm:px-1.5 sm:text-[9px] ${color.bg}`}>Lap. {m.courtNumber}</span>
+                                <span className={`rounded px-1 py-0.5 text-[8px] font-black text-white sm:px-1.5 sm:text-[9px] ${color.bg}`}>{courtLabel(m.courtNumber)}</span>
                               ) : (
                                 <span className="rounded bg-gray-100 px-1 py-0.5 text-[8px] font-black text-gray-400 sm:px-1.5 sm:text-[9px]">Belum</span>
                               )}
@@ -367,7 +398,7 @@ export default function HasilAkhirPage() {
                         <div key={m.id} className="flex items-center gap-2 border-b border-gray-100 px-2 py-1.5 last:border-b-0 sm:gap-3 sm:px-3">
                           <div className="w-11 shrink-0 sm:w-12">
                             {hasCourt ? (
-                              <span className={`inline-block rounded px-1.5 py-0.5 text-[9px] font-black text-white sm:text-[10px] ${color.bg}`}>Lap. {m.courtNumber}</span>
+                              <span className={`inline-block rounded px-1.5 py-0.5 text-[9px] font-black text-white sm:text-[10px] ${color.bg}`}>{courtLabel(m.courtNumber)}</span>
                             ) : (
                               <span className="inline-block rounded bg-gray-100 px-1.5 py-0.5 text-[9px] font-black text-gray-400 sm:text-[10px]">Belum</span>
                             )}
