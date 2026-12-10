@@ -69,7 +69,7 @@ function beginApiRequest() {
   apiPendingCount++;
   if (apiPendingCount === 1) {
     apiLoadingTimer = setTimeout(() => {
-      if (apiPendingCount > 0) emitApiLoading(true);
+      if (apiPendingCount > 0 && apiLoadingSuppressCount === 0) emitApiLoading(true);
     }, 400);
   }
 }
@@ -89,6 +89,18 @@ export function subscribeApiLoading(listener: ApiLoadingListener): () => void {
   apiLoadingListeners.add(listener);
   listener(apiLoadingVisible);
   return () => { apiLoadingListeners.delete(listener); };
+}
+
+/**
+ * Matikan sementara overlay loading global (mis. di Match Controller yang
+ * punya auto-refresh berkala dan sudah punya spinner sendiri).
+ * Kembalikan fungsi untuk mengaktifkan lagi.
+ */
+let apiLoadingSuppressCount = 0;
+export function suppressApiLoading(): () => void {
+  apiLoadingSuppressCount++;
+  if (apiLoadingVisible) emitApiLoading(false);
+  return () => { apiLoadingSuppressCount = Math.max(0, apiLoadingSuppressCount - 1); };
 }
 
 export async function apiFetch<T>(url: string, options?: RequestInit): Promise<T> {

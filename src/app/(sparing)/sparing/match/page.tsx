@@ -2,7 +2,7 @@
 
 import { useState, useMemo, useEffect, useRef } from "react";
 import dynamic from "next/dynamic";
-import { useControlData } from "@/lib/api-store";
+import { useControlData, suppressApiLoading } from "@/lib/api-store";
 import { useWakeLock } from "@/lib/use-wake-lock";
 import type { ApiMatch, ApiSchedule, ApiMember, ApiTournament, ApiTeam } from "@/lib/api-types";
 import { createPortal } from "react-dom";
@@ -28,6 +28,9 @@ const courtColors = [
 
 function SparingMatchController() {
   useWakeLock();
+  // Halaman ini punya auto-refresh berkala dan spinner sendiri; overlay global
+  // yang muncul tiba-tiba saat request lambat justru mengganggu wasit.
+  useEffect(() => suppressApiLoading(), []);
   const { schedules, members, matches: controlMatches, tournaments, teams, loaded, refresh: refreshControl } = useControlData();
   const schedulesLoaded = loaded, membersLoaded = loaded, matchesLoaded = loaded;
   const [matches, setMatches] = useState<ApiMatch[]>([]);
