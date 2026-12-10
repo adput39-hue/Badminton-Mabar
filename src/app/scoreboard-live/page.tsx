@@ -33,6 +33,8 @@ function ScoreboardLiveInner() {
   const matchesLoadedRef = useRef(false);
   const fetchMatchesRef = useRef<() => void>(() => {});
   const [refreshing, setRefreshing] = useState(false);
+  // Waktu update terakhir yang sudah diterima, dipakai polling incremental.
+  const lastUpdatedRef = useRef("");
   useEffect(() => {
     const fromUrl = new URLSearchParams(window.location.search).get("pbId") || "";
     const pbId = JSON.parse(localStorage.getItem("user") || "{}").pbId || fromUrl;
@@ -41,6 +43,8 @@ function ScoreboardLiveInner() {
         .then((r) => r.json())
         .then((data: ApiMatch[]) => {
           setMatches(data);
+          const newest = data.reduce((max, m) => (m.updatedAt > max ? m.updatedAt : max), "");
+          if (newest) lastUpdatedRef.current = newest;
           matchesLoadedRef.current = true;
         })
         .catch(() => { matchesLoadedRef.current = true; })
@@ -71,6 +75,37 @@ function ScoreboardLiveInner() {
   const [tournamentDetail, setTournamentDetail] = useState<ApiTournament | null>(null);
   const [copied, setCopied] = useState(false);
   const [cardMatch, setCardMatch] = useState<ApiMatch | null>(null);
+
+  // Auto-refresh ringan: hanya mengambil match yang berubah sejak data terakhir
+  // (endpoint kecil, 1 request per 15 detik, hanya saat tab terlihat).
+  useEffect(() => {
+    if (!selSparingId && !selMabarId && !selTournamentId) return;
+    let stopped = false;
+    const pbId = JSON.parse(localStorage.getItem("user") || "{}").pbId
+      || new URLSearchParams(window.location.search).get("pbId") || "";
+    async function tick() {
+      if (stopped || document.visibilityState !== "visible") return;
+      const since = lastUpdatedRef.current;
+      try {
+        const res = await fetch(`/api/matches?${since ? `updatedSince=${encodeURIComponent(since)}&` : ""}limit=200`, {
+          headers: { "x-pb-id": pbId },
+        });
+        if (!res.ok) return;
+        const rows = (await res.json()) as ApiMatch[];
+        if (stopped || !Array.isArray(rows) || rows.length === 0) return;
+        rows.forEach((r) => { if (r.updatedAt > lastUpdatedRef.current) lastUpdatedRef.current = r.updatedAt; });
+        setMatches((prev) => {
+          const map = new Map(prev.map((m) => [m.id, m]));
+          rows.forEach((r) => map.set(r.id, r));
+          return Array.from(map.values());
+        });
+      } catch { /* diamkan: polling tidak boleh mengganggu tampilan */ }
+    }
+    const id = setInterval(tick, 15000);
+    const onVis = () => { if (document.visibilityState === "visible") tick(); };
+    document.addEventListener("visibilitychange", onVis);
+    return () => { stopped = true; clearInterval(id); document.removeEventListener("visibilitychange", onVis); };
+  }, [selSparingId, selMabarId, selTournamentId]);
 
   useEffect(() => {
     try {
@@ -697,7 +732,9 @@ function ScoreboardLiveInner() {
                       const t2g2 = m.scoreTeam2Game2 || 0;
                       const t1g3 = m.scoreTeam1Game3 || 0;
                       const t2g3 = m.scoreTeam2Game3 || 0;
-                      const isTwoGame = tournamentGameMode.startsWith("2-") || (m.notes || "").includes("2-");
+                      // Baca mode dari field notes, bukan JSON mentah: JSON match yang sudah
+                      // dimulai berisi tanggal (mis. 2026-12-10) yang mengandung "2-".
+                      const isTwoGame = tournamentGameMode.startsWith("2-") || getMatchFormat(m).startsWith("2-");
                       const hasG3 = isTwoGame && (t1g3 > 0 || t2g3 > 0);
                       const gameCols = isTwoGame ? (hasG3 ? 3 : 2) : 1;
                       const target = getGameTarget(tournamentGameMode || getNotesText(m.notes));
@@ -821,6 +858,10 @@ function ScoreboardLiveInner() {
                 <RefreshCw className={`size-3 ${refreshing ? "animate-spin" : ""}`} />
                 <span className="hidden sm:inline">Refresh</span>
               </button>
+              <span title="Diperbarui otomatis tiap 15 detik saat tab aktif"
+                className="hidden items-center gap-1 rounded bg-white/10 px-1.5 py-1 font-medium text-white/75 sm:flex">
+                <span className="size-1.5 rounded-full bg-green-400" /> AUTO
+              </span>
               {!isMabarMode && selectedSparing && (() => {
                 const hp = JSON.parse(localStorage.getItem("user") || "{}").pbId || new URLSearchParams(window.location.search).get("pbId") || "";
                 return (
@@ -1067,7 +1108,9 @@ function ScoreboardLiveInner() {
                   const t2g2 = m.scoreTeam2Game2 || 0;
                   const t1g3 = m.scoreTeam1Game3 || 0;
                   const t2g3 = m.scoreTeam2Game3 || 0;
-                  const isTwoGame = scheduleGameMode.startsWith("2-") || (m.notes || "").includes("2-");
+                  // Baca mode dari field notes, bukan JSON mentah: JSON match yang sudah
+                  // dimulai berisi tanggal (mis. 2026-12-10) yang mengandung "2-".
+                  const isTwoGame = scheduleGameMode.startsWith("2-") || getMatchFormat(m).startsWith("2-");
                   const hasG3 = isTwoGame && (t1g3 > 0 || t2g3 > 0);
                   const gameCols = isTwoGame ? (hasG3 ? 3 : 2) : 1;
                   const target = getGameTarget(scheduleGameMode || getNotesText(m.notes));

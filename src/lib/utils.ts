@@ -22,6 +22,22 @@ export function getNotesText(notes: string | null | undefined): string {
   try { const o = JSON.parse(notes); return typeof o?.text === "string" ? o.text : notes; } catch { return notes; }
 }
 
+/**
+ * Mode game dari notes match (mis. "1-42", "2-21").
+ * JSON notes berisi tanggal startedAt/endedAt; jangan sampai "2026-12-10"
+ * terbaca sebagai mode "2-..." karena mengandung "2-".
+ */
+export function getNotesMode(notes: string | null | undefined): string {
+  if (!notes) return "";
+  try {
+    const o = JSON.parse(notes);
+    if (typeof o === "string") return o;
+    return String(o?.text || o?.draftGames || o?.gameMode || "");
+  } catch {
+    return notes.split(",")[0];
+  }
+}
+
 export function getGameTarget(format: string): number {
   if (format.startsWith("1-42")) return 42;
   if (format.startsWith("2-15")) return 15;

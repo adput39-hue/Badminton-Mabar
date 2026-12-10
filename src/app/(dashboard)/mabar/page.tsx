@@ -8,6 +8,7 @@ import { Swords, UserPlus, Trophy, Medal, Users, Check, XIcon, Plus, ListChecks,
 import CourtIcon from "@/components/court-icon";
 import { LoadingSpinner } from "@/components/loading-spinner";
 import { buildPairingSuggestions, type PairingRecord, type PairingSuggestion } from "@/lib/pairing";
+import { TurnIntScoreLayout } from "@/components/turn-int-score-layout";
 import { toDateOnly, todayDateOnly } from "@/lib/utils";
 
 type Group = { id: string; name: string; memberIds: string[] };
@@ -500,6 +501,21 @@ export default function MabarPage() {
     const splitAfterG2 = isTwoGame && scoringCurGame === 2 && g1Won && g2Won && g1Winner !== null && g2Winner !== null && g1Winner !== g2Winner;
     const ci = (m.courtNumber || 1) - 1;
     const color = courtColors[ci % courtColors.length];
+    const playerLine = (id: string) => {
+      const member = members.find((x) => x.id === id);
+      return { name: member?.name || "—", cls: member?.class };
+    };
+    const rawScorer = (m as unknown as Record<string, unknown>).lastScorer;
+    const serveTeam: 1 | 2 | null = rawScorer === 1 || rawScorer === 2
+      ? rawScorer
+      : dispS1 > dispS2 ? 1 : dispS2 > dispS1 ? 2 : null;
+    const gamePill = (n: 1 | 2 | 3, a: number, b: number) => {
+      const label = `Game ${n}${a > 0 || b > 0 ? ` (${a}-${b})` : ""}`;
+      const cls = `rounded-full px-3 py-1 text-xs font-medium ${scoringCurGame === n ? "bg-white text-gray-900 shadow-sm" : "text-gray-500"}`;
+      return isEditing
+        ? <button key={n} onClick={() => setScoringCurGame(n)} className={cls}>{label}</button>
+        : <span key={n} className={cls}>{label}</span>;
+    };
     function fmtDuration(sec: number) {
       const h = Math.floor(sec / 3600), mm = Math.floor((sec % 3600) / 60), ss = sec % 60;
       return h > 0 ? `${h}:${String(mm).padStart(2, "0")}:${String(ss).padStart(2, "0")}` : `${String(mm).padStart(2, "0")}:${String(ss).padStart(2, "0")}`;
@@ -523,59 +539,32 @@ export default function MabarPage() {
           </div>
           <div className="relative flex min-h-[calc(100vh-64px)] items-start justify-center p-4 pt-6">
             <div className="w-full max-w-md sm:max-w-lg">
-              <div className="rounded-2xl border border-gray-200 bg-white p-6 shadow-sm">
-
-                <div className="flex items-center justify-between mb-2">
-                  <div className="flex-1 text-right pr-4">
-                    <p className="text-lg font-bold text-gray-900 leading-tight">{getName(m.team1Player1Id)}</p>
-                    <p className="text-lg font-bold text-gray-900 leading-tight">{getName(m.team1Player2Id)}</p>
-                  </div>
-                  <div className={`text-5xl font-bold tabular-nums ${dispS1 >= scoreTarget ? "text-green-600" : color.text}`}>{dispS1}</div>
-                  <div className="flex flex-col items-center gap-1 px-3">
-                    <span className="text-xs text-gray-300 font-bold">VS</span>
-                    <button onClick={scoringSwapTeams} className="rounded-lg border border-gray-200 px-2 py-1 text-[10px] text-gray-400 hover:bg-gray-100 hover:text-gray-600" title="Tukar posisi tim">⇄</button>
-                  </div>
-                  <div className={`text-5xl font-bold tabular-nums ${dispS2 >= scoreTarget ? "text-green-600" : color.text}`}>{dispS2}</div>
-                  <div className="flex-1 text-left pl-4">
-                    <p className="text-lg font-bold text-gray-900 leading-tight">{getName(m.team2Player1Id)}</p>
-                    <p className="text-lg font-bold text-gray-900 leading-tight">{getName(m.team2Player2Id)}</p>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center justify-center gap-3 mb-6">
-                  {isTwoGame && (
-                    <div className="inline-flex items-center gap-1 rounded-full bg-gray-100 p-1">
-                      <button onClick={() => setScoringCurGame(1)} className={`rounded-full px-3 py-1 text-xs font-medium ${scoringCurGame === 1 ? "bg-white text-gray-900 shadow-sm" : "text-gray-500"}`}>
-                        Game 1{s1 > 0 || s2 > 0 ? ` (${s1}-${s2})` : ""}
-                      </button>
-                      <button onClick={() => setScoringCurGame(2)} className={`rounded-full px-3 py-1 text-xs font-medium ${scoringCurGame === 2 ? "bg-white text-gray-900 shadow-sm" : "text-gray-500"}`}>
-                        Game 2{g2s1 > 0 || g2s2 > 0 ? ` (${g2s1}-${g2s2})` : ""}
-                      </button>
-                      <button onClick={() => setScoringCurGame(3)} className={`rounded-full px-3 py-1 text-xs font-medium ${scoringCurGame === 3 ? "bg-white text-gray-900 shadow-sm" : "text-gray-500"}`}>
-                        Game 3{g3s1 > 0 || g3s2 > 0 ? ` (${g3s1}-${g3s2})` : ""}
-                      </button>
+              <TurnIntScoreLayout
+                leftTitle="Tim Kita"
+                rightTitle="Tim Lawan"
+                leftPlayers={[playerLine(m.team1Player1Id), playerLine(m.team1Player2Id)]}
+                rightPlayers={[playerLine(m.team2Player1Id), playerLine(m.team2Player2Id)]}
+                leftServe={serveTeam === 1}
+                rightServe={serveTeam === 2}
+                displayS1={dispS1}
+                displayS2={dispS2}
+                target={scoreTarget}
+                onSwap={scoringSwapTeams}
+                onAddLeft={() => scoringAddScore(1)}
+                onSubLeft={() => scoringSubtractScore(1)}
+                onAddRight={() => scoringAddScore(2)}
+                onSubRight={() => scoringSubtractScore(2)}
+                info={<>
+                  {isTwoGame ? (
+                    <div className="inline-flex items-center gap-1 rounded-full bg-white/60 p-1">
+                      {gamePill(1, s1, s2)}{gamePill(2, g2s1, g2s2)}{gamePill(3, g3s1, g3s2)}
                     </div>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 text-gray-600">1 Game {modeLbl === "1-42" ? "42" : "30"}</span>
                   )}
-                  {!isTwoGame && <span className="inline-flex items-center gap-1 rounded-full bg-gray-100 px-3 py-1 text-xs font-medium text-gray-600">1 Game {modeLbl === "1-42" ? "42" : "30"}</span>}
-                  {scoringStartedAt && (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-gray-100 px-3 py-1 text-xs font-medium text-gray-600">
-                      <Clock className="h-3 w-3" /> {fmtDuration(Math.floor((scoringNow - scoringStartedAt) / 1000))}
-                    </span>
-                  )}
-                </div>
-
-                <div className="flex justify-center gap-6">
-                  <div className="flex flex-col items-center gap-3">
-                    <button onClick={() => scoringAddScore(1)} className={`flex h-20 w-20 items-center justify-center rounded-2xl ${color.bg} text-4xl font-bold text-white shadow-lg hover:brightness-110 active:scale-95 transition-all`}>+</button>
-                    <button onClick={() => scoringSubtractScore(1)} className="flex h-12 w-20 items-center justify-center rounded-xl border-2 border-gray-200 text-xl font-bold text-gray-500 shadow-sm hover:border-red-300 hover:text-red-500 hover:bg-red-50 active:scale-95 transition-all">-</button>
-                  </div>
-                  <div className="flex flex-col items-center gap-3">
-                    <button onClick={() => scoringAddScore(2)} className={`flex h-20 w-20 items-center justify-center rounded-2xl ${color.bg} text-4xl font-bold text-white shadow-lg hover:brightness-110 active:scale-95 transition-all`}>+</button>
-                    <button onClick={() => scoringSubtractScore(2)} className="flex h-12 w-20 items-center justify-center rounded-xl border-2 border-gray-200 text-xl font-bold text-gray-500 shadow-sm hover:border-red-300 hover:text-red-500 hover:bg-red-50 active:scale-95 transition-all">-</button>
-                  </div>
-                </div>
-
-                <div className="mt-6 space-y-2">
+                  {scoringStartedAt && (<><span className="hidden h-4 w-px bg-gray-300 sm:block" /><span className="inline-flex items-center gap-1"><Clock className="h-3 w-3" /> {fmtDuration(Math.max(0, Math.floor((scoringNow - scoringStartedAt) / 1000)))}</span></>)}
+                </>}
+                footer={<div className="space-y-2">
                   {isEditing ? (
                     <button onClick={() => { setScoringFinishAsDraw(false); setScoringConfirmFinish(true); setScoringCockCount(String(m.cockCount ?? 1)); }} className={`w-full rounded-xl ${color.bg} px-6 py-3 text-sm font-semibold text-white shadow-sm hover:brightness-110`}>
                       Simpan Perubahan
@@ -601,8 +590,8 @@ export default function MabarPage() {
                   <button onClick={closeScoringScore} className="w-full rounded-xl border border-gray-200 px-6 py-2.5 text-sm font-medium text-gray-500 shadow-sm hover:bg-gray-50">
                     Kembali
                   </button>
-                </div>
-              </div>
+                </div>}
+              />
 
               {scoringConfirmFinish && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 px-4 backdrop-blur-sm" onClick={() => setScoringConfirmFinish(false)}>
@@ -860,7 +849,7 @@ export default function MabarPage() {
                     [...cMatches]
                       .sort((a, b) => a.round - b.round)
                       .map((m, mi) => (
-                        <MatchCard key={m.id} match={m} getName={getName} isActive={mi === 0} scoringLocked={scoringByCourt[ci] !== null && scoringByCourt[ci] !== m.id} onOpenScore={() => openScoringScore(m)} onFinish={() => handleFinish(m.id)} onDelete={() => removeMatch(m.id)} onEdit={() => { setEditMatch(m); setShowCreate(true); }} />
+                        <MatchCard key={m.id} match={m} getName={getName} isActive={mi === 0} scoringLocked={Boolean(scoringByCourt[ci] && scoringByCourt[ci] !== m.id)} onOpenScore={() => openScoringScore(m)} onFinish={() => handleFinish(m.id)} onDelete={() => removeMatch(m.id)} onEdit={() => { setEditMatch(m); setShowCreate(true); }} />
                       ))
                   )}
                 </div>

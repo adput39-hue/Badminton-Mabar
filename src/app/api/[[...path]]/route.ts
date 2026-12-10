@@ -163,21 +163,26 @@ async function membersImport(request: Request) {
         address: row?.address ? String(row.address).trim() || null : null,
         class: normalizeClass(row?.class),
         gender: normalizeGender(row?.gender),
-        type: "1",
+        type: String(row?.type ?? body.type ?? "1"),
       });
     }
 
     let imported = 0;
     if (toCreate.length > 0) {
-      await prisma.$transaction(async (tx) => {
-        for (const m of toCreate) {
-          await tx.member.create({ data: { pbId, ...m, isActive: true } });
-          imported++;
-        }
+      // Satu query untuk semua anggota — loop create() di dalam transaksi
+      // membuat import lambat di production (10 orang ≈ 3 detik).
+      const result = await prisma.member.createMany({
+        data: toCreate.map((m) => ({ pbId, ...m, isActive: true })),
       });
+      imported = result.count;
     }
 
-    return NextResponse.json({ imported, skipped: raw.length - imported, errors }, { status: 200 });
+    // Kembalikan data anggota yang dibuat supaya pemanggil bisa langsung
+    // memakai id-nya tanpa harus memuat ulang seluruh daftar member.
+    const created = imported
+      ? await prisma.member.findMany({ where: { pbId, name: { in: toCreate.map((m) => m.name) } } })
+      : [];
+    return NextResponse.json({ imported, skipped: raw.length - imported, errors, created }, { status: 200 });
   } catch (error) {
     console.error("POST /api/members/import error:", error);
     return NextResponse.json({ error: String(error) }, { status: 500 });
@@ -1067,6 +1072,29 @@ async function matchesBatchPost(request: Request) {
     )
   );
   return NextResponse.json(created, { status: 201 });
+}
+
+/** Update banyak match (mis. nomor lapangan) dalam satu request + transaksi. */
+async function matchesBatchUpdatePost(request: Request) {
+  try {
+    const body = await request.json();
+    const updates = body.updates as { id: string; data: Record<string, unknown> }[];
+    if (!Array.isArray(updates) || updates.length === 0) {
+      return NextResponse.json({ error: "updates array required" }, { status: 400 });
+    }
+    const result = await prisma.$transaction(
+      updates.map((u) =>
+        prisma.match.update({
+          where: { id: u.id },
+          data: { ...(u.data || {}) } as Prisma.MatchUpdateInput,
+        })
+      )
+    );
+    return NextResponse.json(result, { status: 200 });
+  } catch (error) {
+    console.error("POST /api/matches/batch-update error:", error);
+    return NextResponse.json({ error: String(error) }, { status: 500 });
+  }
 }
 
 async function attendancesGet(request: Request) {
@@ -2629,6 +2657,8 @@ async function dispatch(request: Request, path: string[], method: string): Promi
       if (method === "POST") return matchesPost(request);
     } else if (b === "batch") {
       if (method === "POST") return matchesBatchPost(request);
+    } else if (b === "batch-update") {
+      if (method === "POST") return matchesBatchUpdatePost(request);
     } else if (!c) {
       if (method === "PUT") return matchPut(request, { params: Promise.resolve({ id: b }) });
       if (method === "DELETE") return matchDelete(request, { params: Promise.resolve({ id: b }) });

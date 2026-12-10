@@ -4,9 +4,10 @@ import { useState, useMemo, useEffect, useRef } from "react";
 import Link from "next/link";
 import { useControlData, apiFetch } from "@/lib/api-store";
 import type { ApiMatch, ApiSchedule, ApiMember, ApiAttendance } from "@/lib/api-types";
-import { Swords, Plus, X, Trash2, Pencil, ExternalLink, XCircle, Check } from "lucide-react";
+import { Swords, Plus, X, Trash2, Pencil, ExternalLink, XCircle, Check, Upload } from "lucide-react";
 import { useToast } from "@/components/toast";
 import { LoadingSpinner } from "@/components/loading-spinner";
+import { LoadingOverlay } from "@/components/loading-overlay";
 import { compressImage } from "@/lib/compress-image";
 import { toDateOnly, todayDateOnly } from "@/lib/utils";
 
@@ -79,6 +80,115 @@ export default function SparingPage() {
   };
   const refreshMatches = async () => { await refreshControl(); };
 
+  // Satu request untuk banyak anggota baru (bukan satu per orang).
+  const importPlayers = async (rows: { name: string; class: string; type?: string }[]): Promise<ApiMember[]> => {
+    if (!rows.length) return [];
+    const res = await apiFetch<{ created: ApiMember[] }>(`${apiBase}/members/import`, {
+      method: "POST",
+      body: JSON.stringify({ members: rows }),
+      headers: { "Content-Type": "application/json", "x-pb-id": pbId },
+    });
+    const created = res?.created || [];
+    const missing = rows.filter((p) => !created.some((m) => m.name.toLowerCase() === p.name.toLowerCase()));
+    if (!missing.length) {
+      const byName = new Map(created.map((m) => [m.name.toLowerCase(), m]));
+      return rows.map((p) => byName.get(p.name.toLowerCase())).filter((m): m is ApiMember => Boolean(m));
+    }
+    // Nama yang sudah ada di master tidak dibuat ulang — ambil id-nya.
+    const all = await apiFetch<ApiMember[]>(`${apiBase}/members`, {
+      headers: { "Content-Type": "application/json", "x-pb-id": pbId },
+    });
+    const found = missing
+      .map((p) => all.find((m) => m.name.toLowerCase() === p.name.toLowerCase()))
+      .filter((m): m is ApiMember => Boolean(m));
+    const byName = new Map([...created, ...found].map((m) => [m.name.toLowerCase(), m]));
+    // Kembalikan sesuai urutan input supaya pemanggil bisa memisahkan
+    // pemain lawan dan pemain kita dengan aman.
+    return rows.map((p) => byName.get(p.name.toLowerCase())).filter((m): m is ApiMember => Boolean(m));
+  };
+
+  async function downloadExcelTemplate() {
+    try {
+      const XLSX = await import("xlsx");
+      const ws = XLSX.utils.aoa_to_sheet([
+        ["Nama", "Kelas", "Tipe"],
+        ["Budi Santoso", "D", "Kita"],
+        ["Siti Aminah", "E", "Lawan"],
+      ]);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, "Pemain Sparing");
+      XLSX.writeFile(wb, "template-pemain-sparing.xlsx");
+    } catch (e) {
+      toast("error", "Gagal membuat template: " + (e as Error).message);
+    }
+  }
+
+  async function handleImportExcel(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!selSparingId) {
+      toast("error", "Pilih dulu sparing yang akan diisi");
+      if (excelRef.current) excelRef.current.value = "";
+      return;
+    }
+    setImportingExcel(true);
+    setBusyAction("Menyimpan hasil import...");
+    try {
+      const XLSX = await import("xlsx");
+      const wb = XLSX.read(await file.arrayBuffer(), { type: "array" });
+      const ws = wb.Sheets[wb.SheetNames[0]];
+      const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws, { defval: "" });
+      const parsed = rows.map((row) => {
+        const r: Record<string, unknown> = {};
+        Object.keys(row).forEach((k) => { r[k.trim().toLowerCase().replace(/\s+/g, "")] = row[k]; });
+        const tipe = String(r["tipe"] ?? r["type"] ?? "").trim().toLowerCase();
+        const isLawan = ["lawan", "opp", "opponent", "eksternal", "external", "2"].includes(tipe);
+        return {
+          name: String(r["nama"] ?? r["name"] ?? "").trim(),
+          class: String(r["kelas"] ?? r["class"] ?? "").trim().toUpperCase(),
+          type: isLawan ? "2" : "1",
+        };
+      }).filter((p) => p.name && ["A", "B", "C", "D", "E", "F"].includes(p.class));
+      if (!parsed.length) {
+        toast("error", "Tidak ada baris valid. Gunakan kolom: Nama, Kelas, Tipe (Kita/Lawan)");
+        return;
+      }
+
+      // Satu batch request untuk semua pemain, langsung tersimpan di master anggota.
+      const created = await importPlayers(parsed);
+      const idByName = new Map(created.map((m) => [m.name.toLowerCase(), m.id]));
+      const ourIds = parsed.filter((p) => p.type === "1")
+        .map((p) => idByName.get(p.name.toLowerCase())).filter((id): id is string => Boolean(id));
+      const oppIds = parsed.filter((p) => p.type === "2")
+        .map((p) => idByName.get(p.name.toLowerCase())).filter((id): id is string => Boolean(id));
+
+      if (ourIds.length) {
+        const allOurIds = [...new Set([...selectedOurIds, ...ourIds])];
+        await apiFetch(`${apiBase}/attendances/batch`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-pb-id": pbId },
+          body: JSON.stringify({ scheduleId: selSparingId, attendances: allOurIds.map((id) => ({ memberId: id, status: "hadir" })) }),
+        });
+        setSelectedOurIds(allOurIds);
+      }
+      if (oppIds.length) {
+        const extra = selectedSparing ? JSON.parse(selectedSparing.notes || "{}") : {};
+        const currentOpp = selectedSparing ? getOpponentMemberIds(selectedSparing) : [];
+        await updateSchedule(selSparingId, {
+          notes: JSON.stringify({ ...extra, opponentMemberIds: [...new Set([...currentOpp, ...oppIds])] }),
+        });
+      }
+      await refreshControl();
+      finishSave(`${created.length} pemain tersimpan (${ourIds.length} kita, ${oppIds.length} lawan)`);
+    } catch (err) {
+      toast("error", "Gagal import Excel: " + (err as Error).message);
+    } finally {
+      setImportingExcel(false);
+      setBusyAction(null);
+      if (excelRef.current) excelRef.current.value = "";
+    }
+  }
+
   const [pbName, setPbName] = useState("");
 
   useEffect(() => {
@@ -122,11 +232,32 @@ export default function SparingPage() {
   const [newOurClass, setNewOurClass] = useState("");
   const [pendingOurMembers, setPendingOurMembers] = useState<{ name: string; class: string }[]>([]);
   const [tab, setTab] = useState<"pengaturan" | "pasangan" | "draft">("pengaturan");
+  useEffect(() => {
+    try {
+      const savedSel = sessionStorage.getItem("sparing:sel");
+      const savedTab = sessionStorage.getItem("sparing:tab");
+      if (savedSel) setSelSparingId(savedSel);
+      if (savedTab === "pengaturan" || savedTab === "pasangan" || savedTab === "draft") setTab(savedTab);
+    } catch {}
+  }, []);
   const [draftOur1, setDraftOur1] = useState("");
   const [draftOur2, setDraftOur2] = useState("");
   const [draftOpp1, setDraftOpp1] = useState("");
   const [draftOpp2, setDraftOpp2] = useState("");
   const [draftGames, setDraftGames] = useState("1-30");
+  // Mode game diatur per round. Kunci = nomor round (string).
+  const [roundModes, setRoundModes] = useState<Record<string, string>>({ "1": "1-30" });
+  const modeForRound = (r: number) => roundModes[String(r)] || draftGames || "1-30";
+  const modeFromNotes = (notes?: string | null): string => {
+    if (!notes) return "1-30";
+    try {
+      const n = JSON.parse(notes);
+      if (typeof n === "string") return n;
+      return String(n.text || n.draftGames || n.gameMode || "1-30");
+    } catch {
+      return notes.startsWith("1-") || notes.startsWith("2-") ? notes.split(",")[0] : "1-30";
+    }
+  };
   const [pendingNewMatches, setPendingNewMatches] = useState<{ round: number; team1Player1Id: string; team1Player2Id: string; team2Player1Id: string; team2Player2Id: string; totalGames: number; notes: string }[]>([]);
   const [pendingCourt, setPendingCourt] = useState<Record<string, number | null>>({});
   const [savingDraft, setSavingDraft] = useState(false);
@@ -148,7 +279,6 @@ export default function SparingPage() {
     if (!file) return;
     compressImage(file, 512).then((dataUrl) => setEditLogo(dataUrl)).catch(() => {});
   }
-  const [editMatchMode, setEditMatchMode] = useState("1-30");
   const [matchesPerRound, setMatchesPerRound] = useState(10);
   const [totalRoundsSetting, setTotalRoundsSetting] = useState(1);
   const [selectedRound, setSelectedRound] = useState(1);
@@ -162,6 +292,23 @@ export default function SparingPage() {
   const [htm, setHtm] = useState(0);
   const [saving, setSaving] = useState(false);
   const [savingCreate, setSavingCreate] = useState(false);
+  const [importingExcel, setImportingExcel] = useState(false);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const excelRef = useRef<HTMLInputElement>(null);
+
+  // Simpan posisi halaman supaya setelah reload otomatis user tetap berada
+  // di sparing dan tab yang sama.
+  function rememberView(sparingId = selSparingId) {
+    try {
+      sessionStorage.setItem("sparing:sel", sparingId || "");
+      sessionStorage.setItem("sparing:tab", tab);
+    } catch {}
+  }
+  function finishSave(message: string, sparingId?: string) {
+    toast("success", message);
+    rememberView(sparingId);
+    window.setTimeout(() => window.location.reload(), 350);
+  }
   type Pair = { id: string; p1: string; p2: string };
   const [pairsOur, setPairsOur] = useState<Pair[]>([]);
   const [pairsOpp, setPairsOpp] = useState<Pair[]>([]);
@@ -276,6 +423,7 @@ export default function SparingPage() {
   async function handleCreate() {
     if (!formOpponent.trim() || savingCreate) return;
     setSavingCreate(true);
+    setBusyAction("Membuat sparing...");
     try {
       const sched = await addSchedule({
         title: `Sparing vs ${formOpponent.trim()}`,
@@ -284,24 +432,22 @@ export default function SparingPage() {
         logoUrl: formLogo || null,
         status: "planned",
       });
-      const memberIds: string[] = [];
-      for (const p of opponentPlayers) {
-        const m = await addMember({ name: p.name, class: p.class, type: "2" });
-        memberIds.push(m.id);
-      }
+      const created = await importPlayers(opponentPlayers.map((p) => ({ ...p, type: "2" })));
+      const memberIds = created.map((m) => m.id);
       if (sched && memberIds.length > 0) {
         await updateSchedule(sched.id, { notes: JSON.stringify({ opponentMemberIds: memberIds }) });
       }
-      toast("success", "Sparing berhasil dibuat");
+      if (sched) setSelSparingId(sched.id);
+      finishSave("Sparing berhasil dibuat", sched?.id);
       setShowCreate(false);
       setFormOpponent("");
       setFormLogo("");
       setOpponentPlayers([]);
-      if (sched) setSelSparingId(sched.id);
     } catch (err) {
       toast("error", "Gagal: " + (err as Error).message);
     } finally {
       setSavingCreate(false);
+      setBusyAction(null);
     }
   }
 
@@ -327,6 +473,13 @@ export default function SparingPage() {
       try {
         const saved = JSON.parse(sched.notes);
         if (saved.draftGames) setDraftGames(saved.draftGames);
+        const rounds = Number(saved.totalRounds) || 1;
+        const baseMode = saved.draftGames || "1-30";
+        const loadedModes: Record<string, string> = {};
+        for (let i = 1; i <= rounds; i++) {
+          loadedModes[String(i)] = (saved.roundModes && saved.roundModes[String(i)]) || baseMode;
+        }
+        setRoundModes(loadedModes);
         if (saved.matchesPerRound) setMatchesPerRound(saved.matchesPerRound);
         if (saved.totalRounds) setTotalRoundsSetting(saved.totalRounds);
         if (saved.courts) setLapanganList(saved.courts);
@@ -336,6 +489,7 @@ export default function SparingPage() {
     } else {
       setMatchesPerRound(10);
       setTotalRoundsSetting(1);
+      setRoundModes({ "1": "1-30" });
       setLapanganList([]);
       setLokasi("");
       setHtm(sched?.htm ?? 0);
@@ -350,31 +504,31 @@ export default function SparingPage() {
     if (!selSparingId) return;
     if (saving) return;
     setSaving(true);
+    setBusyAction("Menyimpan pemain & pengaturan...");
     try {
       let opponentIds = selectedSparing ? getOpponentMemberIds(selectedSparing) : [];
 
-      // Buat semua member baru (opponent + our) secara paralel agar lebih cepat
-      const [createdOpp, createdOur] = await Promise.all([
-        pendingOpponents.length > 0
-          ? Promise.all(pendingOpponents.map((p) => addMember({ name: p.name, class: p.class, type: "2" })))
-          : Promise.resolve([]),
-        pendingOurMembers.length > 0
-          ? Promise.all(pendingOurMembers.map((p) => addMember({ name: p.name, class: p.class, type: "1" })))
-          : Promise.resolve([]),
+      // Satu batch request untuk semua pemain baru (lawan + kita).
+      const created = await importPlayers([
+        ...pendingOpponents.map((p) => ({ ...p, type: "2" })),
+        ...pendingOurMembers.map((p) => ({ ...p, type: "1" })),
       ]);
+      const newOppIds = created.filter((_, i) => i < pendingOpponents.length).map((m) => m.id);
+      // Pemain "kita" ada setelah pemain lawan dalam urutan batch.
+      const newOurCreated = created.slice(pendingOpponents.length);
 
-      if (createdOpp.length > 0) {
-        opponentIds = [...opponentIds, ...createdOpp.map((m) => m.id)];
+      if (newOppIds.length > 0) {
+        opponentIds = [...opponentIds, ...newOppIds];
       }
 
       // Tambahkan ID member baru ke selectedOurIds
-      const newOurIds = createdOur.map((m) => m.id);
+      const newOurIds = newOurCreated.map((m) => m.id);
       const allOurIds = [...selectedOurIds, ...newOurIds];
 
       // Kirim attendance batch dengan semua member (lama + baru)
-      await fetch("/api/attendances/batch", {
+      await apiFetch(`${apiBase}/attendances/batch`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "x-pb-id": pbId },
         body: JSON.stringify({
           scheduleId: selSparingId,
           attendances: allOurIds.map((id) => ({ memberId: id, status: "hadir" })),
@@ -386,10 +540,10 @@ export default function SparingPage() {
       }
 
       const extra = selectedSparing ? JSON.parse(selectedSparing.notes || "{}") : {};
-      await updateSchedule(selSparingId, { notes: JSON.stringify({ ...extra, opponentMemberIds: opponentIds, draftGames, matchesPerRound, totalRounds: totalRoundsSetting, courts: lapanganList, lokasi, htm }), htm: htm || null, logoUrl: editLogo || null });
+      await updateSchedule(selSparingId, { notes: JSON.stringify({ ...extra, opponentMemberIds: opponentIds, draftGames: modeForRound(1), roundModes, matchesPerRound, totalRounds: totalRoundsSetting, courts: lapanganList, lokasi, htm }), htm: htm || null, logoUrl: editLogo || null });
       setPendingOpponents([]);
       setPendingOurMembers([]);
-      toast("success", "Pengaturan sparing berhasil disimpan");
+      finishSave("Pengaturan sparing berhasil disimpan");
       setShowAddOur(false);
       setShowAddOurNew(false);
       setOurSearchQuery("");
@@ -397,6 +551,7 @@ export default function SparingPage() {
       toast("error", "Gagal: " + (err as Error).message);
     } finally {
       setSaving(false);
+      setBusyAction(null);
     }
   }
 
@@ -447,8 +602,9 @@ export default function SparingPage() {
     if (!selSparingId || !draftOur1 || !draftOur2 || !draftOpp1 || !draftOpp2) return;
     if (!members.find((m) => m.id === draftOur1) || !members.find((m) => m.id === draftOur2) ||
         !members.find((m) => m.id === draftOpp1) || !members.find((m) => m.id === draftOpp2)) return;
-    const totalGames = draftGames.startsWith("2") ? 2 : 1;
-    setPendingNewMatches((prev) => [...prev, { round: selectedRound, team1Player1Id: draftOur1, team1Player2Id: draftOur2, team2Player1Id: draftOpp1, team2Player2Id: draftOpp2, totalGames, notes: draftGames }]);
+    const mode = modeForRound(selectedRound);
+    const totalGames = mode.startsWith("2") ? 2 : 1;
+    setPendingNewMatches((prev) => [...prev, { round: selectedRound, team1Player1Id: draftOur1, team1Player2Id: draftOur2, team2Player1Id: draftOpp1, team2Player2Id: draftOpp2, totalGames, notes: mode }]);
     setDraftOur1(""); setDraftOur2(""); setDraftOpp1(""); setDraftOpp2("");
   }
 
@@ -456,10 +612,10 @@ export default function SparingPage() {
     if (!selSparingId) return;
     if (savingDraft) return;
     setSavingDraft(true);
+    setBusyAction("Menyimpan draft...");
     try {
       if (pendingNewMatches.length > 0) {
-        const pbId = JSON.parse(localStorage.getItem("user") || "{}").pbId || "";
-        const res = await fetch("/api/matches/batch", {
+        await apiFetch(`${apiBase}/matches/batch`, {
           method: "POST",
           headers: { "Content-Type": "application/json", "x-pb-id": pbId },
           body: JSON.stringify({
@@ -472,21 +628,26 @@ export default function SparingPage() {
             })),
           }),
         });
-        if (!res.ok) throw new Error("Gagal simpan draft");
         await refreshControl();
       }
       if (Object.keys(pendingCourt).length > 0) {
-        await Promise.all(
-          Object.entries(pendingCourt).map(([matchId, court]) => updateMatch(matchId, { courtNumber: court }))
-        );
+        // Satu request untuk semua perubahan nomor lapangan.
+        await apiFetch(`${apiBase}/matches/batch-update`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-pb-id": pbId },
+          body: JSON.stringify({
+            updates: Object.entries(pendingCourt).map(([matchId, court]) => ({ id: matchId, data: { courtNumber: court } })),
+          }),
+        });
       }
       setPendingNewMatches([]);
       setPendingCourt({});
-      toast("success", "Draft berhasil disimpan");
+      finishSave("Draft berhasil disimpan");
     } catch (err) {
       toast("error", "Gagal: " + (err as Error).message);
     } finally {
       setSavingDraft(false);
+      setBusyAction(null);
     }
   }
 
@@ -494,18 +655,28 @@ export default function SparingPage() {
     setEditMatchId(m.id);
     setEditMatchOur1(m.team1Player1Id); setEditMatchOur2(m.team1Player2Id);
     setEditMatchOpp1(m.team2Player1Id); setEditMatchOpp2(m.team2Player2Id);
-    setEditMatchMode(m.notes || "1-30");
   }
 
   async function saveEditMatch(id: string) {
-    if (!editMatchOur1 || !editMatchOur2 || !editMatchOpp1 || !editMatchOpp2) return;
-    const totalGames = editMatchMode.startsWith("2") ? 2 : 1;
-    await updateMatch(id, {
-      team1Player1Id: editMatchOur1, team1Player2Id: editMatchOur2,
-      team2Player1Id: editMatchOpp1, team2Player2Id: editMatchOpp2,
-      totalGames, notes: editMatchMode, round: selectedRound,
-    });
-    setEditMatchId(null);
+    if (!editMatchOur1 || !editMatchOur2 || !editMatchOpp1 || !editMatchOpp2 || busyAction) return;
+    setBusyAction("Menyimpan pertandingan...");
+    try {
+      // Mode dari round tidak menimpa match lama — pertahankan notes yang sudah ada.
+      const existing = matches.find((m) => m.id === id);
+      const mode = modeFromNotes(existing?.notes);
+      const totalGames = mode.startsWith("2") ? 2 : 1;
+      await updateMatch(id, {
+        team1Player1Id: editMatchOur1, team1Player2Id: editMatchOur2,
+        team2Player1Id: editMatchOpp1, team2Player2Id: editMatchOpp2,
+        totalGames, notes: existing?.notes ?? mode, round: selectedRound,
+      });
+      setEditMatchId(null);
+      finishSave("Pertandingan diperbarui");
+    } catch (err) {
+      toast("error", "Gagal: " + (err as Error).message);
+    } finally {
+      setBusyAction(null);
+    }
   }
 
   function startEditPending(i: number) {
@@ -514,39 +685,59 @@ export default function SparingPage() {
     setEditPendingIdx(i);
     setEditMatchOur1(m.team1Player1Id); setEditMatchOur2(m.team1Player2Id);
     setEditMatchOpp1(m.team2Player1Id); setEditMatchOpp2(m.team2Player2Id);
-    setEditMatchMode(m.notes || "1-30");
   }
 
   function saveEditPending(i: number) {
     if (!editMatchOur1 || !editMatchOur2 || !editMatchOpp1 || !editMatchOpp2) return;
-    const totalGames = editMatchMode.startsWith("2") ? 2 : 1;
-    setPendingNewMatches((prev) => prev.map((m, j) => j === i ? { ...m, team1Player1Id: editMatchOur1, team1Player2Id: editMatchOur2, team2Player1Id: editMatchOpp1, team2Player2Id: editMatchOpp2, totalGames, notes: editMatchMode } : m));
+    const m = pendingNewMatches[i];
+    if (!m) return;
+    const mode = modeFromNotes(m.notes);
+    const totalGames = mode.startsWith("2") ? 2 : 1;
+    setPendingNewMatches((prev) => prev.map((x, j) => j === i ? { ...x, team1Player1Id: editMatchOur1, team1Player2Id: editMatchOur2, team2Player1Id: editMatchOpp1, team2Player2Id: editMatchOpp2, totalGames, notes: x.notes } : x));
     setEditPendingIdx(null);
   }
 
   async function saveOppEdit(id: string) {
-    if (!editOppName.trim() || !editOppClass) return;
-    await updateMember(id, { name: editOppName.trim(), class: editOppClass });
-    setEditOppId(null); setEditOppName(""); setEditOppClass("");
+    if (!editOppName.trim() || !editOppClass || busyAction) return;
+    setBusyAction("Menyimpan pemain lawan...");
+    try {
+      await updateMember(id, { name: editOppName.trim(), class: editOppClass });
+      setEditOppId(null); setEditOppName(""); setEditOppClass("");
+      finishSave("Pemain lawan diperbarui");
+    } catch (err) {
+      toast("error", "Gagal: " + (err as Error).message);
+    } finally {
+      setBusyAction(null);
+    }
   }
 
   async function saveSparingName() {
-    if (!selectedSparing || !editSparingName.trim()) return;
-    await updateSchedule(selectedSparing.id, { sparingOpponent: editSparingName.trim(), title: `Sparing vs ${editSparingName.trim()}` });
-    setIsEditingSparing(false);
-    setEditSparingName("");
+    if (!selectedSparing || !editSparingName.trim() || busyAction) return;
+    setBusyAction("Menyimpan nama sparing...");
+    try {
+      await updateSchedule(selectedSparing.id, { sparingOpponent: editSparingName.trim(), title: `Sparing vs ${editSparingName.trim()}` });
+      setIsEditingSparing(false);
+      setEditSparingName("");
+      finishSave("Nama sparing diperbarui");
+    } catch (err) {
+      toast("error", "Gagal: " + (err as Error).message);
+    } finally {
+      setBusyAction(null);
+    }
   }
   async function saveSparingDate() {
     if (!selectedSparing || !editSparingDate || savingDate) return;
     setSavingDate(true);
+    setBusyAction("Menyimpan tanggal sparing...");
     try {
       await updateSchedule(selectedSparing.id, { date: new Date(editSparingDate).toISOString() });
-      toast("success", "Tanggal sparing diperbarui");
       setIsEditingSparingDate(false);
+      finishSave("Tanggal sparing diperbarui");
     } catch (err) {
       toast("error", "Gagal: " + (err as Error).message);
     } finally {
       setSavingDate(false);
+      setBusyAction(null);
     }
   }
 
@@ -574,6 +765,10 @@ export default function SparingPage() {
 
   return (
     <div className="mx-auto max-w-6xl">
+      <LoadingOverlay
+        show={savingCreate || saving || savingDraft || savingDate || importingExcel || busyAction !== null}
+        text={busyAction ?? (savingCreate ? "Membuat sparing..." : saving ? "Menyimpan pemain & pengaturan..." : savingDraft ? "Menyimpan draft..." : importingExcel ? "Menyimpan hasil import..." : "Menyimpan tanggal...")}
+      />
       {!firstDataLoaded ? (
         <div className="flex items-center justify-center py-20"><LoadingSpinner /></div>
       ) : (<>
@@ -749,24 +944,46 @@ export default function SparingPage() {
           {/* Settings bar */}
           <div className="mb-6 flex flex-wrap items-center gap-4 rounded-xl border border-gray-200 bg-gray-50/50 px-4 py-3">
             <div className="flex items-center gap-2">
-              <label className="text-xs font-medium text-gray-500">Mode Game</label>
-              <select value={draftGames} onChange={(e) => setDraftGames(e.target.value)}
-                className="rounded-xl border border-gray-200 px-3 py-2 text-sm shadow-sm focus:border-[var(--color-primary)] focus:ring-2 focus:ring-[var(--color-primary)]/10">
-                <option value="1-30">1 Game 30 Poin</option>
-                <option value="1-42">1 Game 42 Poin</option>
-                <option value="2-21">2 Game 21 Poin</option>
-                <option value="2-15">2 Game 15 Poin</option>
-              </select>
-            </div>
-            <div className="flex items-center gap-2">
               <label className="text-xs font-medium text-gray-500">Jumlah Match</label>
               <input type="number" min={0} placeholder="0" value={matchesPerRound === 0 ? "" : matchesPerRound} onChange={(e) => setMatchesPerRound(e.target.value === "" ? 0 : Math.max(0, Number(e.target.value)))}
                 className="w-16 rounded-xl border border-gray-200 px-3 py-2 text-sm text-center shadow-sm focus:border-[var(--color-primary)] focus:ring-2 focus:ring-[var(--color-primary)]/10" />
             </div>
             <div className="flex items-center gap-2">
               <label className="text-xs font-medium text-gray-500">Jumlah Round</label>
-              <input type="number" min={0} placeholder="0" value={totalRoundsSetting === 0 ? "" : totalRoundsSetting} onChange={(e) => setTotalRoundsSetting(e.target.value === "" ? 0 : Math.max(0, Number(e.target.value)))}
+              <input type="number" min={0} placeholder="0" value={totalRoundsSetting === 0 ? "" : totalRoundsSetting}
+                onChange={(e) => {
+                  const n = e.target.value === "" ? 0 : Math.max(0, Number(e.target.value));
+                  setTotalRoundsSetting(n);
+                  setRoundModes((prev) => {
+                    const next = { ...prev };
+                    for (let i = 1; i <= n; i++) if (!next[String(i)]) next[String(i)] = modeForRound(1);
+                    return next;
+                  });
+                }}
                 className="w-14 rounded-xl border border-gray-200 px-3 py-2 text-sm text-center shadow-sm focus:border-[var(--color-primary)] focus:ring-2 focus:ring-[var(--color-primary)]/10" />
+            </div>
+          </div>
+
+          {/* Mode game per round */}
+          <div className="mb-6 rounded-xl border border-gray-200 p-4">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-gray-700">Mode Game per Round</h3>
+              <span className="text-xs text-gray-400">Berlaku untuk match baru. Match yang sudah ada tidak diubah.</span>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {Array.from({ length: totalRoundsSetting }, (_, i) => i + 1).map((r) => (
+                <label key={r} className="text-xs">
+                  <span className="mb-1 block font-medium text-gray-500">Round {r}</span>
+                  <select value={modeForRound(r)} onChange={(e) => setRoundModes((prev) => ({ ...prev, [String(r)]: e.target.value }))}
+                    className="w-full rounded-xl border border-gray-200 px-3 py-2 text-sm shadow-sm focus:border-[var(--color-primary)] focus:ring-2 focus:ring-[var(--color-primary)]/10">
+                    <option value="1-30">1 Game 30 Poin</option>
+                    <option value="1-42">1 Game 42 Poin</option>
+                    <option value="2-21">2 Game 21 Poin</option>
+                    <option value="2-15">2 Game 15 Poin</option>
+                  </select>
+                </label>
+              ))}
+              {totalRoundsSetting === 0 && <p className="text-xs text-gray-400">Isi Jumlah Round dulu untuk mengatur mode.</p>}
             </div>
           </div>
 
@@ -831,6 +1048,20 @@ export default function SparingPage() {
               !showAddLapangan && <p className="text-xs text-gray-400">Belum ada lapangan. Tambah lapangan untuk assign pertandingan.</p>
       )}
     </div>
+
+          <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-gray-200 p-4">
+            <div>
+              <h3 className="text-sm font-bold text-gray-700">Import Pemain dari Excel</h3>
+              <p className="mt-0.5 text-xs text-gray-400">Satu sheet: kolom <b>Nama</b>, <b>Kelas</b>, <b>Tipe</b> (Kita / Lawan). Langsung tersimpan.</p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button onClick={downloadExcelTemplate} className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 px-3 py-2 text-xs font-medium text-gray-600 hover:bg-gray-50">Template</button>
+              <button onClick={() => excelRef.current?.click()} disabled={importingExcel} className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-2 text-xs font-semibold text-white shadow-sm hover:bg-[var(--color-primary-hover)] disabled:opacity-50">
+                <Upload className="h-3.5 w-3.5" /> {importingExcel ? "Mengimpor..." : "Import Excel"}
+              </button>
+              <input ref={excelRef} type="file" accept=".xlsx,.xls" className="hidden" onChange={handleImportExcel} />
+            </div>
+          </div>
 
           <div className="grid gap-6 lg:grid-cols-2">
             {/* Our Members */}
@@ -1054,13 +1285,7 @@ export default function SparingPage() {
                           </div>
                         </div>
                         <div className="flex items-center justify-end gap-2">
-                          <select value={editMatchMode} onChange={(e) => setEditMatchMode(e.target.value)}
-                            className="rounded border border-gray-200 px-2 py-1 text-xs focus:border-[var(--color-primary)] focus:ring-2 focus:ring-[var(--color-primary)]/10">
-                            <option value="1-30">1 Game 30</option>
-                            <option value="1-42">1 Game 42</option>
-                            <option value="2-21">2 Game 21</option>
-                            <option value="2-15">2 Game 15</option>
-                          </select>
+                          <span className="rounded border border-gray-200 px-2 py-1 text-xs text-gray-500">{modeLabel[modeFromNotes(m.notes)] || "1 Game 30"}</span>
                           <button onClick={() => saveEditMatch(m.id)} disabled={!editMatchOur1 || !editMatchOur2 || !editMatchOpp1 || !editMatchOpp2}
                             className="rounded bg-[var(--color-primary)] px-3 py-1 text-xs font-semibold text-white disabled:opacity-50">Simpan</button>
                           <button onClick={() => setEditMatchId(null)} className="rounded border border-gray-200 px-3 py-1 text-xs text-gray-600 hover:bg-gray-50">Batal</button>
@@ -1244,7 +1469,7 @@ export default function SparingPage() {
               </div>
 
               <div className="mt-4 flex items-center justify-end gap-3">
-                <span className="text-xs text-gray-500">Mode: {modeLabel[draftGames]}</span>
+                <span className="text-xs text-gray-500">Mode: {modeLabel[modeForRound(selectedRound)]}</span>
                 <button onClick={createDraftMatch} disabled={!draftOur1 || !draftOur2 || !draftOpp1 || !draftOpp2}
                   className="rounded-xl border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"><Plus className="h-3.5 w-3.5 inline" /> Tambah</button>
                 <button onClick={saveDraft} disabled={savingDraft || (pendingNewMatches.length === 0 && Object.keys(pendingCourt).length === 0)}
