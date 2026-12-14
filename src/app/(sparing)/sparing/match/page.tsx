@@ -87,24 +87,32 @@ function SparingMatchController() {
   const scoringDirtyRef = useRef(false);
   const [isSwapped, setIsSwapped] = useState(false);
 
-  // Skor disimpan lokal selama pertandingan berjalan. Hanya flush ke DB saat:
-  // akhir game, akhir pertandingan, atau tab ditutup/di-background.
+  // Skor ditahan lokal selama pertandingan berjalan, lalu di-flush ke DB secara
+  // berkala (supaya Live Score ikut menampilkan skor selama match berjalan),
+  // serta saat akhir game, akhir match, dan tab ditutup/di-background.
+  const flushScoringRef = useRef<() => void>(() => {});
   useEffect(() => {
-    if (!activeMatch) return;
-    const flush = () => {
-      if (!scoringDirtyRef.current) return;
-      const m = activeMatch;
-      saveToSupabase(m.id, buildScorePayload(m));
+    flushScoringRef.current = () => {
+      if (!scoringDirtyRef.current || !activeMatch) return;
+      saveToSupabase(activeMatch.id, buildScorePayload(activeMatch));
       scoringDirtyRef.current = false;
     };
+  }, [activeMatch]);
+
+  // Flush berkala selama match berjalan. Interval dibuat sekali (deps []) supaya
+  // tidak ikut reset setiap skor berubah; flush membaca ref terbaru.
+  useEffect(() => {
+    const flush = () => flushScoringRef.current();
     const onVis = () => { if (document.visibilityState === "hidden") flush(); };
     window.addEventListener("pagehide", flush);
     document.addEventListener("visibilitychange", onVis);
+    const id = setInterval(flush, 3000);
     return () => {
+      clearInterval(id);
       window.removeEventListener("pagehide", flush);
       document.removeEventListener("visibilitychange", onVis);
     };
-  }, [activeMatch]);
+  }, []);
 
   useEffect(() => {
     try {
