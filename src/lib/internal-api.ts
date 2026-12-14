@@ -758,6 +758,11 @@ export async function internalPlayersAutoAssign(request: Request, { params }: Ct
     }
 
     const unassigned = shuffle(plan.filter((p) => !p.teamId));
+    const originalTeam = new Map(players.map((p) => [p.id, p.teamId]));
+    // Pemain yang pindah tim harus dikeluarkan dari slot pertandingan yang belum
+    // selesai. Tanpa ini, slot lama tetap menampilkan nama tim lama padahal
+    // pemainnya sudah pindah — pemain tampak bermain untuk dua tim.
+    const movedIds = new Set<string>();
     // Hitung pembagian di memori dulu, lalu tulis sekaligus per tim.
     // Update satu per satu membuat transaksi melewati batas 5 detik saat
     // pemainnya banyak (live: 40 pemain) dan memicu error 500.
@@ -776,6 +781,8 @@ export async function internalPlayersAutoAssign(request: Request, { params }: Ct
       const ids = grouped.get(chosen.id) || [];
       ids.push(p.id);
       grouped.set(chosen.id, ids);
+      const oldTeamId = originalTeam.get(p.id) || null;
+      if (oldTeamId && oldTeamId !== chosen.id) movedIds.add(p.id);
       const c = counts.get(chosen.id)!;
       c.total++;
       c.byClass.set(p.class, (c.byClass.get(p.class) || 0) + 1);
@@ -784,12 +791,42 @@ export async function internalPlayersAutoAssign(request: Request, { params }: Ct
     const writes = [...grouped.entries()].map(([teamId, ids]) =>
       prisma.internalPlayer.updateMany({ where: { id: { in: ids }, tournamentId: id }, data: { teamId } })
     );
-    if (writes.length) await prisma.$transaction(writes);
+
+    // Kosongkan slot pemain yang pindah tim di pertandingan yang belum SELESAI,
+    // lalu hitung ulang status/winner supaya tetap konsisten.
+    const matchWrites = [];
+    if (movedIds.size) {
+      const openMatches = await prisma.internalMatch.findMany({
+        where: { tournamentId: id, status: { not: "SELESAI" } },
+      });
+      for (const m of openMatches) {
+        const next = {
+          p1aId: m.p1aId && movedIds.has(m.p1aId) ? null : m.p1aId,
+          p1bId: m.p1bId && movedIds.has(m.p1bId) ? null : m.p1bId,
+          p2aId: m.p2aId && movedIds.has(m.p2aId) ? null : m.p2aId,
+          p2bId: m.p2bId && movedIds.has(m.p2bId) ? null : m.p2bId,
+        };
+        if (next.p1aId === m.p1aId && next.p1bId === m.p1bId && next.p2aId === m.p2aId && next.p2bId === m.p2bId) continue;
+        const result = evaluateMatch(
+          { team1Id: m.team1Id, team2Id: m.team2Id, ...next, score1: m.score1, score2: m.score2 },
+          tournament.targetScore
+        );
+        matchWrites.push(
+          prisma.internalMatch.update({
+            where: { id: m.id },
+            data: { ...next, status: result.status, winnerTeam: result.winnerTeam },
+          })
+        );
+      }
+    }
+    if (writes.length || matchWrites.length) await prisma.$transaction([...writes, ...matchWrites]);
 
     return NextResponse.json({
       assigned: unassigned.length,
       totalUnassigned: unassigned.length,
       kept: reset ? lockedIds.size : 0,
+      moved: movedIds.size,
+      matchesCleared: matchWrites.length,
     });
   } catch (error) {
     return err(String(error), 500);

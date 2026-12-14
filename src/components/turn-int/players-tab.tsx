@@ -203,13 +203,18 @@ export function PlayersTab({ detail, reload, patchDetail }: TurnIntTabProps) {
 
   async function reassignAll() {
     if (!players.length || !teams.length) return;
-    if (!window.confirm(`Bagikan ulang semua ${players.length} pemain ke ${teams.length} tim berdasarkan kuota class & gender terbaru?\n\nPenempatan tim yang sudah ada akan diganti. Pemain yang dipakai di pertandingan SELESAI tidak diubah.`)) return;
+    if (!window.confirm(`Bagikan ulang semua ${players.length} pemain ke ${teams.length} tim berdasarkan kuota class & gender terbaru?\n\nPenempatan tim yang sudah ada akan diganti. Pemain yang dipakai di pertandingan SELESAI tidak diubah. Pemain yang pindah tim akan dikosongkan dari pertandingan yang belum selesai.`)) return;
     setAssigning(true);
     try {
-      const res = await apiFetch<{ assigned: number; kept?: number }>(`/api/internal/${tournament.id}/players/auto-assign`, {
+      const res = await apiFetch<{ assigned: number; kept?: number; matchesCleared?: number }>(`/api/internal/${tournament.id}/players/auto-assign`, {
         method: "POST", body: JSON.stringify({ reset: true }),
       });
-      toast("success", `${res.assigned} pemain dibagikan ulang${res.kept ? `, ${res.kept} pemain pertandingan selesai tetap dipertahankan` : ""}`);
+      toast(
+        "success",
+        `${res.assigned} pemain dibagikan ulang` +
+          (res.kept ? `, ${res.kept} pemain pertandingan selesai tetap dipertahankan` : "") +
+          (res.matchesCleared ? `, ${res.matchesCleared} pertandingan dikosongkan pemainnya` : "")
+      );
       await reload();
     } catch (err) {
       toast("error", "Gagal mengatur ulang tim: " + (err as Error).message);
